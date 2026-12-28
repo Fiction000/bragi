@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -172,13 +172,22 @@ test('settings: ledgerDir supports non-hidden custom paths (e.g. Obsidian bragi-
     assert.equal(loadSettings({ BRAGI_CONFIG: file }).ledgerDir, path.resolve('/v/preferred-rules'));
     assert.equal(loadSettings({ BRAGI_CONFIG: file, BRAGI_LEDGER: '/env/rules' }).ledgerDir, path.normalize('/env/rules'));
 
-    // Path-traversal and out-of-vault absolute paths in ledgerDir are rejected.
+    // Path-traversal, out-of-vault absolute paths, and symlink escapes in ledgerDir are rejected.
     for (const bad of ['../outside', 'rules/../../outside', '/outside/rules', 'bad\0path']) {
       await writeFile(file, JSON.stringify({ vault: '/v', ledgerDir: bad }));
       assert.throws(() => loadSettings({ BRAGI_CONFIG: file }), ConfigError, `ledgerDir=${bad}`);
     }
-    await writeFile(file, JSON.stringify({ ledgerDir: '../outside' }));
-    assert.throws(() => loadSettings({ BRAGI_CONFIG: file }), ConfigError, 'relative traversal without vault');
+    for (const badNoVault of ['../outside', '/outside/rules']) {
+      await writeFile(file, JSON.stringify({ ledgerDir: badNoVault }));
+      assert.throws(() => loadSettings({ BRAGI_CONFIG: file }), ConfigError, `no-vault ledgerDir=${badNoVault}`);
+    }
+    const realVault = path.join(dir, 'vault');
+    const outsideDir = path.join(dir, 'outside');
+    await mkdir(realVault, { recursive: true });
+    await mkdir(outsideDir, { recursive: true });
+    await symlink(outsideDir, path.join(realVault, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
+    await writeFile(file, JSON.stringify({ vault: realVault, ledgerDir: 'link/rules' }));
+    assert.throws(() => loadSettings({ BRAGI_CONFIG: file }), ConfigError, 'symlink escape inside vault must be rejected');
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 

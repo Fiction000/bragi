@@ -15,10 +15,59 @@
 // The file may also hold "stageLabels": { "<stage>": "<label>" }; "{author}" in a label is replaced by the author name.
 // A top-level key this version does not know is ignored and named in `warnings`, so a file from a newer version stays usable.
 // A known key of the wrong type is refused.
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { parseHygieneSettings, type HygieneSettings } from './lifecycle.ts';
+
+function nativeRealpath(p: string): string {
+  try {
+    return typeof realpathSync.native === 'function' ? realpathSync.native(p) : realpathSync(p);
+  } catch {
+    return realpathSync(p);
+  }
+}
+
+/**
+ * Resolves symlinks on the deepest existing ancestor of `target` using `realpathSync.native`
+ * (expanding Windows 8.3 short paths) and re-attaches non-existent trailing segments.
+ */
+export function resolveRealPathWithMissing(target: string): string {
+  const abs = path.resolve(target);
+  const missing: string[] = [];
+  let current = abs;
+  while (true) {
+    try {
+      const real = nativeRealpath(current);
+      return missing.length > 0 ? path.join(real, ...missing.reverse()) : real;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException)?.code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+        return abs;
+      }
+      const parent = path.dirname(current);
+      if (parent === current) return abs;
+      missing.push(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+export function normalizePathForCompare(p: string): string {
+  const resolved = path.resolve(p);
+  if (process.platform === 'win32') {
+    return resolved.replace(/^[A-Za-z]:/, (d) => d.toUpperCase()).toLowerCase();
+  }
+  return resolved;
+}
+
+/** True when `target` resolves inside (or equal to) `root`, defending against `..`, symlinks, and Windows short/case paths. */
+export function isPathContainedIn(root: string, target: string): boolean {
+  const realRoot = normalizePathForCompare(resolveRealPathWithMissing(root));
+  const realTarget = normalizePathForCompare(resolveRealPathWithMissing(target));
+  const rel = path.relative(realRoot, realTarget);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
 
 export const DEFAULT_AUTHOR = '著者';
 const DEFAULT_RELATIVE = { drafts: 'drafts', ledger: 'ledger', proposals: 'proposals' } as const;
@@ -460,13 +509,12 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
   if (file.ledgerDir !== undefined) {
     if (vault) {
       const resolved = path.isAbsolute(file.ledgerDir) ? path.resolve(file.ledgerDir) : path.resolve(vault, file.ledgerDir);
-      const rel = path.relative(vault, resolved);
-      if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+      if (!isPathContainedIn(vault, resolved)) {
         throw new ConfigError(`ledgerDir "${file.ledgerDir}" must stay inside vault "${vault}"`);
       }
       validatedLedgerDir = resolved;
     } else if (path.isAbsolute(file.ledgerDir)) {
-      validatedLedgerDir = path.normalize(file.ledgerDir);
+      throw new ConfigError(`ledgerDir "${file.ledgerDir}" must be a relative path inside the workspace when vault is not configured`);
     } else {
       const normalized = path.posix.normalize(file.ledgerDir.replaceAll('\\', '/'));
       if (normalized === '..' || normalized.startsWith('../')) {
@@ -551,6 +599,52 @@ export const defaultLedgerDir = () => need(loadSettings().ledgerDir, 'the ledger
 export const defaultProposalsDir = () => need(loadSettings().proposalsDir, 'the proposals folder', '--proposals', 'BRAGI_PROPOSALS');
 /** null: no task notes folder is configured (due dates then come only from the other sources). */
 export const defaultTaskNotesDir = (): string | null => loadSettings().taskNotesDir;
+
+/**
+ * Loads settings and resolves relative ledger/proposals paths against `fallbackRoot` when no `vault` is set,
+ * enforcing symlink-safe containment for `ledgerDir`. Used by `bragi learn`.
+ */
+export function loadSettingsForWorkspace(
+  env: Record<string, string | undefined>,
+  fallbackRoot: string,
+): { settings: Settings; ledgerDir: string; proposalsDir: string } {
+  const { data: file } = readFile(env.BRAGI_CONFIG);
+  const settings = loadSettings(env);
+  const baseRoot = settings.vault ?? path.resolve(fallbackRoot);
+
+  let ledgerDir = settings.ledgerDir;
+  const hasExplicitLedger = Boolean(env.BRAGI_LEDGER || file.ledger || file.ledgerDir);
+  if (!ledgerDir) {
+    if (env.BRAGI_LEDGER) {
+      ledgerDir = path.resolve(baseRoot, env.BRAGI_LEDGER);
+    } else if (file.ledger) {
+      ledgerDir = path.resolve(baseRoot, file.ledger);
+    } else if (file.ledgerDir) {
+      const resolved = path.resolve(baseRoot, file.ledgerDir);
+      if (!isPathContainedIn(baseRoot, resolved)) {
+        throw new ConfigError(`ledgerDir "${file.ledgerDir}" must stay inside workspace "${baseRoot}"`);
+      }
+      ledgerDir = resolved;
+    } else {
+      ledgerDir = path.join(baseRoot, '.bragi', 'ledger');
+    }
+  }
+
+  let proposalsDir = settings.proposalsDir;
+  if (!proposalsDir) {
+    if (env.BRAGI_PROPOSALS) {
+      proposalsDir = path.resolve(baseRoot, env.BRAGI_PROPOSALS);
+    } else if (file.proposals) {
+      proposalsDir = path.resolve(baseRoot, file.proposals);
+    } else if (hasExplicitLedger) {
+      proposalsDir = path.join(path.dirname(path.resolve(ledgerDir)), settings.proposalsName);
+    } else {
+      proposalsDir = path.join(baseRoot, '.bragi', 'proposals');
+    }
+  }
+
+  return { settings, ledgerDir, proposalsDir };
+}
 
 /** Today as YYYY-MM-DD in BRAGI_TIMEZONE (an IANA name), or in the machine's own time zone when it is not set. */
 export const today = (env: Record<string, string | undefined> = process.env): string => new Intl.DateTimeFormat('sv-SE', { timeZone: env.BRAGI_TIMEZONE || undefined }).format(new Date());

@@ -42,16 +42,23 @@ On Linux or Windows, use the [local web editor and CLI](#cli) (Node.js 22.18+).
 
 No desktop app required. Runs on macOS, Linux, and Windows (Node.js 22.18+, 0 runtime dependencies). Edit Markdown files in your existing repo or vault, extract rules from your `git diff` (or any two files), and serve only matching rules over MCP:
 
+> *Availability note: `bragi learn` ships in the upcoming `v0.2.5` npm release (not in published `0.2.3`/`0.2.4`). To try it before `v0.2.5` is published, build from `main` (`npm ci --ignore-scripts && npm run build`) and run `node dist/bragi.mjs learn ...`.*
+
 ```sh
+# Point Bragi at your repo/vault and a visible (non-hidden) rules folder
+export BRAGI_VAULT="$PWD"
+export BRAGI_LEDGER="bragi-rules"
+export BRAGI_PROPOSALS="bragi-proposals"
+
 # Preview diff hunks offline (deterministic JSON, no LLM call, nothing written)
 npx bragi-cms learn posts/sqlite-wal-notes.md --dry-run --json
 
 # Extract scoped rules from unstaged/staged git diff and review interactively ([a]dd / [s]kip / [p]ropose / [q]uit)
-npx bragi-cms learn posts/sqlite-wal-notes.md --medium blog
+BRAGI_AGENT=claude npx bragi-cms learn posts/sqlite-wal-notes.md --medium blog
 
 # Or learn from a commit range or outside git
-npx bragi-cms learn --from-git HEAD~1..HEAD --medium blog
-npx bragi-cms learn --before draft-v1.md --after draft-final.md --medium blog
+BRAGI_AGENT=claude npx bragi-cms learn --from-git HEAD~1..HEAD --medium blog
+BRAGI_AGENT=claude npx bragi-cms learn --before draft-v1.md --after draft-final.md --medium blog
 
 # Connect the MCP server to Claude Code, Cursor, Codex, etc. (or run `npx --package=bragi-cms bragi-mcp` directly)
 npx bragi-cms connect
@@ -59,7 +66,7 @@ npx bragi-cms connect
 
 `bragi learn` never silently writes to your rule ledger: in a TTY it prompts `[a]dd / [s]kip / [p]ropose / [q]uit` per candidate; in non-interactive shells (or with `--propose-only`) it writes pending proposals for later review instead of touching the ledger.
 
-> **Obsidian vault visibility:** By default, plain-folder workspaces store rules under `.bragi/ledger/`, which Obsidian hides because the folder starts with a dot. Set `"ledger": "bragi-rules"` (or `"ledgerDir": "bragi-rules"`) and `"proposals": "bragi-proposals"` in `bragi.config.json` — or export `BRAGI_LEDGER=bragi-rules` — so every rule file (`D-YYYY-MM-DD-*.md`) stays visible in Obsidian's file explorer and search.
+> **Obsidian vault visibility:** By default, plain-folder workspaces store rules under `.bragi/ledger/`, which Obsidian hides because the folder starts with a dot. Set `BRAGI_VAULT=/path/to/vault` and `BRAGI_LEDGER=bragi-rules` (or pass `--config /path/to/bragi.config.json` / `BRAGI_CONFIG` with `"vault": "/path/to/vault"`, `"ledgerDir": "bragi-rules"`, and `"proposals": "bragi-proposals"`) so every rule file (`D-YYYY-MM-DD-*.md`) stays visible in Obsidian's file explorer and search, and `bragi learn`, `bragi connect`, and `bragi-mcp` all read the same folder. Bragi never auto-loads a repo-local `bragi.config.json` unless `BRAGI_CONFIG` or `--config` is explicitly set.
 
 ### 2. Dedicated visual diff editor (macOS app or local web UI)
 
@@ -67,7 +74,7 @@ npx bragi-cms connect
 2. **Open a sample or your Markdown folder** — Choose **Try a sample first** to walk through two sample drafts, or point Bragi at any folder of Markdown files, including a local Git repo or an Obsidian vault. Your Markdown files stay in place.
 3. **Edit, finish, add a rule** — Revise with `⌘K` (or request a section review), then click **Finish editing** to save to your original file and see what changed. Bragi keeps a backup in `.bragi/backups/`. Add a suggested rule in one click, or save an edit as an example.
 
-> AI features (`bragi learn` extraction, `⌘K` rewrites, section reviews, and finish-time suggested rules) use Codex CLI, Claude Code CLI, or an Anthropic API key (`BRAGI_AGENT=claude|codex|anthropic`). You can also **Start without an agent** (or use `bragi learn --dry-run`) to inspect diffs and manage Markdown rules offline.
+> AI features (`bragi learn` extraction, `⌘K` rewrites, section reviews, and finish-time suggested rules) use Codex CLI, Claude Code CLI, or an Anthropic API key (`BRAGI_AGENT=claude|codex|anthropic`). You can also **Start without an agent** in the editor to write and manage Markdown rules offline, or run `bragi learn --dry-run` to inspect diff hunks offline without an agent.
 
 ---
 
@@ -92,16 +99,17 @@ p95 read latency from 42 ms to 6 ms under 20 concurrent workers.
 **3. Extract and approve in the terminal**
 
 ```sh
-BRAGI_AGENT=claude npx bragi-cms learn posts/sqlite-wal-notes.md --medium blog --ledger bragi-rules
+BRAGI_VAULT="$PWD" BRAGI_LEDGER=bragi-rules BRAGI_AUTHOR=Sam BRAGI_AGENT=claude \
+  npx bragi-cms learn posts/sqlite-wal-notes.md --medium blog
 ```
 
 Bragi pairs the changed blocks, proposes a scoped rule with its Before/After example, and asks `Action [a]dd / [s]kip / [p]ropose / [q]uit`. Choosing `a` writes one plain Markdown rule file (plus a linked Golden Example in `bragi-rules/examples/`):
 
-**4. Saved rule (`bragi-rules/D-2026-12-28-replace-promotional-adjectives-with-measured-numbers.md`)**
+**4. Saved rule (`bragi-rules/D-2026-12-28-replace-promotional-adjectives-game-changer-blazing.md`)**
 
 ```markdown
 ---
-id: D-2026-12-28-replace-promotional-adjectives-with-measured-numbers
+id: D-2026-12-28-replace-promotional-adjectives-game-changer-blazing
 scope: medium
 medium: blog
 draft: null
@@ -120,8 +128,12 @@ Replace promotional adjectives ("game-changer", "blazing-fast", "effortlessly") 
 
 **5. Scoped retrieval over MCP (`get_context`)**
 
+Point your MCP client at the same `BRAGI_VAULT` and `BRAGI_LEDGER=bragi-rules` (via `npx bragi-cms connect` or manual MCP config):
+
 - Next time an agent drafts a **blog** post and calls `get_context({ medium: "blog" })`, Bragi returns all `scope: global` rules plus `scope: medium (blog)` rules — including the rule above and its concrete Before → After Golden Example.
 - When an agent drafts an **X** post and calls `get_context({ medium: "x" })`, `blog`-scoped rules are excluded automatically so long-form blog conventions do not leak into short posts (and vice versa).
+
+> *Formatting note: `decided_by` defaults to `著者` unless `BRAGI_AUTHOR` is set (as above), and `get_context` section headings currently use Japanese labels while preserving your English rule bodies and Golden Examples verbatim.*
 
 ---
 
@@ -249,10 +261,12 @@ Quick CLI setup on a local folder (or Obsidian vault):
 mkdir -p ~/bragi/drafts ~/bragi/bragi-rules
 export BRAGI_VAULT=~/bragi
 export BRAGI_LEDGER=bragi-rules     # non-hidden folder so Obsidian shows rules in the sidebar
+export BRAGI_PROPOSALS=bragi-proposals
+export BRAGI_AUTHOR=Sam             # optional: sets decided_by (default: 著者)
 export BRAGI_AGENT=claude           # optional: enables `bragi learn`, suggested rules & section review
 
 bragi connect                       # register Bragi MCP server and workflow skill with detected clients
-bragi learn ./draft.md --medium blog  # extract style rules directly from your git diff (no editor switch)
+bragi learn --before ./draft-v1.md --after ./draft.md --medium blog  # outside git (or `bragi learn ./draft.md` in a git repo)
 bragi submit ./draft.md             # optional: register a draft for the local visual editor
 bragi-editor                        # optional: start the local visual editor at http://127.0.0.1:4317
 ```

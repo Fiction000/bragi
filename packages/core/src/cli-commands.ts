@@ -45,6 +45,8 @@ export interface CliIo {
   cwd?: string;
   /** Optional AI completion override for `bragi learn` offline tests. */
   learnComplete?: (prompt: string) => Promise<string>;
+  /** Optional fetch override for `bragi learn` HTTP provider tests. */
+  learnFetch?: typeof fetch;
 }
 
 /** Error code → exit code. Anything not listed is 1. */
@@ -559,6 +561,7 @@ const COMMANDS: Record<string, Command> = {
           readLine: () => io.readLine(),
           cwd: io.cwd,
           complete: io.learnComplete,
+          fetch: io.learnFetch,
         },
       );
       for (const w of result.warnings) io.stderr.write(`bragi: ${visible(w)}\n`);

@@ -4,13 +4,21 @@
 // a rule is NEVER written to the ledger without explicit interactive human approval in a TTY.
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { resolveAgentCli, enrichedPath } from './cli-path.ts';
-import { ConfigError, loadSettings, today, type Settings } from './config.ts';
+import {
+  ConfigError,
+  isPathContainedIn,
+  loadSettingsForWorkspace,
+  normalizePathForCompare,
+  resolveRealPathWithMissing,
+  today,
+  type Settings,
+} from './config.ts';
 import { createExample, examplesDirFor } from './examples.ts';
 import {
   buildDistillPrompt,
@@ -106,6 +114,8 @@ export interface LearnIo {
   cwd?: string;
   /** Optional provider override for deterministic offline testing. */
   complete?: (prompt: string) => Promise<string>;
+  /** Optional fetch implementation override for deterministic HTTP provider tests. */
+  fetch?: typeof fetch;
 }
 
 export interface LearnOptions {
@@ -133,9 +143,30 @@ function hasControlOrNul(value: string): boolean {
   return /[\u0000-\u001f\u007f]/.test(value);
 }
 
-function isInsideOrEqual(parent: string, child: string): boolean {
-  const rel = path.relative(path.resolve(parent), path.resolve(child));
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+function nativeRealpath(p: string): string {
+  try {
+    return typeof realpathSync.native === 'function' ? realpathSync.native(p) : realpathSync(p);
+  } catch {
+    return realpathSync(p);
+  }
+}
+
+function relativeInsideRoot(root: string, target: string): string | null {
+  const realRoot = resolveRealPathWithMissing(root);
+  const realTarget = resolveRealPathWithMissing(target);
+  if (!isPathContainedIn(realRoot, realTarget)) return null;
+  if (process.platform === 'win32') {
+    const cleanRoot = realRoot.replace(/[\\/]+$/, '');
+    const normRoot = normalizePathForCompare(cleanRoot);
+    const normTarget = normalizePathForCompare(realTarget);
+    if (normTarget === normRoot) return '';
+    if (normTarget.startsWith(`${normRoot}\\`)) {
+      return realTarget.slice(cleanRoot.length + 1).replaceAll('\\', '/');
+    }
+  }
+  const rel = path.relative(realRoot, realTarget);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  return rel.split(path.sep).join('/');
 }
 
 function execGit(args: string[], cwd: string): string {
@@ -216,7 +247,7 @@ function findGitRoot(startDir: string): string | null {
   const trimmed = out.trim();
   if (!trimmed) return null;
   try {
-    return realpathSync(trimmed);
+    return nativeRealpath(trimmed);
   } catch {
     return path.resolve(trimmed);
   }
@@ -259,28 +290,19 @@ function loadLearnSettings(
   fallbackRoot: string,
   cwd: string,
 ): { settings: Settings; ledgerDir: string; proposalsDir: string } {
+  // Never auto-discover bragi.config.json from cwd or a git repo: only explicit --config or BRAGI_CONFIG is read.
   const effectiveEnv: Record<string, string | undefined> = { ...env };
   if (options.configPath) {
     effectiveEnv.BRAGI_CONFIG = path.resolve(cwd, options.configPath);
-  } else if (!effectiveEnv.BRAGI_CONFIG) {
-    for (const candidateRoot of new Set([fallbackRoot, cwd])) {
-      const candidate = path.join(candidateRoot, 'bragi.config.json');
-      try {
-        if (existsSync(candidate) && statSync(candidate).isFile()) {
-          effectiveEnv.BRAGI_CONFIG = candidate;
-          break;
-        }
-      } catch { /* ignore unreadable candidates */ }
-    }
   }
-  const settings = loadSettings(effectiveEnv);
-  const ledgerDir = options.ledgerDir
-    ? path.resolve(cwd, options.ledgerDir)
-    : settings.ledgerDir ?? path.join(fallbackRoot, '.bragi', 'ledger');
+  const resolved = loadSettingsForWorkspace(effectiveEnv, fallbackRoot);
+  const ledgerDir = options.ledgerDir ? path.resolve(cwd, options.ledgerDir) : resolved.ledgerDir;
   const proposalsDir = options.proposalsDir
     ? path.resolve(cwd, options.proposalsDir)
-    : settings.proposalsDir ?? proposalsDirFor(ledgerDir, settings.proposalsName);
-  return { settings, ledgerDir, proposalsDir };
+    : options.ledgerDir && !effectiveEnv.BRAGI_PROPOSALS && !resolved.settings.proposalsDir
+      ? proposalsDirFor(ledgerDir, resolved.settings.proposalsName)
+      : resolved.proposalsDir;
+  return { settings: resolved.settings, ledgerDir, proposalsDir };
 }
 
 function makeCandidateSlug(rule: string, fallbackPrefix: string, index: number): string {
@@ -378,11 +400,17 @@ function resolveProviderChoice(settings: Settings, env: Record<string, string | 
         ? env.BRAGI_CODEX_BIN || entry?.bin || null
         : null;
   const model = env.BRAGI_DISTILL_MODEL || env.BRAGI_AGENT_MODEL || entry?.model || null;
-  const baseUrl = provider === 'anthropic' ? env.BRAGI_ANTHROPIC_BASE_URL || entry?.baseUrl || ANTHROPIC_BASE_URL : null;
+  // Never let a config file redirect where an Anthropic API key is sent; only BRAGI_ANTHROPIC_BASE_URL overrides it.
+  const baseUrl = provider === 'anthropic' ? env.BRAGI_ANTHROPIC_BASE_URL || ANTHROPIC_BASE_URL : null;
   return { provider, bin, model, baseUrl };
 }
 
-async function runConfiguredProvider(prompt: string, settings: Settings, env: Record<string, string | undefined>): Promise<string> {
+async function runConfiguredProvider(
+  prompt: string,
+  settings: Settings,
+  env: Record<string, string | undefined>,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string> {
   const chosen = resolveProviderChoice(settings, env);
   if (chosen.provider === 'anthropic') {
     const apiKey = env.BRAGI_ANTHROPIC_API_KEY?.trim();
@@ -390,7 +418,7 @@ async function runConfiguredProvider(prompt: string, settings: Settings, env: Re
       throw new ConfigError('BRAGI_AGENT=anthropic requires BRAGI_ANTHROPIC_API_KEY to be set.');
     }
     const base = (chosen.baseUrl || ANTHROPIC_BASE_URL).replace(/\/$/, '');
-    const res = await fetch(`${base}/v1/messages`, {
+    const res = await fetchImpl(`${base}/v1/messages`, {
       method: 'POST',
       headers: {
         'x-api-key': apiKey,
@@ -489,7 +517,7 @@ async function runConfiguredProvider(prompt: string, settings: Settings, env: Re
 async function collectFileDiffs(
   options: LearnOptions,
   cwd: string,
-  ignoreDirs: string[],
+  env: Record<string, string | undefined>,
 ): Promise<{
   mode: 'before-after' | 'git-file' | 'git-range';
   files: LearnFileDiff[];
@@ -542,10 +570,10 @@ async function collectFileDiffs(
     if (!fileArg || fileArg.includes('\0')) throw new LearnUsageError('invalid file path');
     const resolvedInput = path.resolve(cwd, fileArg);
     const workingText = await readRegularMarkdown(resolvedInput, 'target');
-    const realFile = realpathSync(resolvedInput);
+    const realFile = nativeRealpath(resolvedInput);
     if (options.workspaceRoot) {
-      const realWs = realpathSync(path.resolve(cwd, options.workspaceRoot));
-      if (!isInsideOrEqual(realWs, realFile)) {
+      const realWs = nativeRealpath(path.resolve(cwd, options.workspaceRoot));
+      if (!isPathContainedIn(realWs, realFile)) {
         throw new LearnUsageError(`file escapes workspace root: ${fileArg}`);
       }
     }
@@ -555,10 +583,10 @@ async function collectFileDiffs(
         `not inside a git repository: ${fileArg}. Use \`bragi learn --before <old.md> --after <new.md>\` outside git.`,
       );
     }
-    if (!isInsideOrEqual(repoRoot, realFile)) {
+    const relPosix = relativeInsideRoot(repoRoot, realFile);
+    if (relPosix === null) {
       throw new LearnUsageError(`file is outside git repository root: ${fileArg}`);
     }
-    const relPosix = path.relative(repoRoot, realFile).split(path.sep).join('/');
     if (!isSafeRepoRelativePosix(relPosix)) {
       throw new LearnUsageError(`unsafe repository-relative path: ${fileArg}`);
     }
@@ -667,7 +695,14 @@ async function collectFileDiffs(
     }
   }
 
-  const normalizedIgnores = ignoreDirs.map((d) => path.resolve(d));
+  const ignoreDirs: string[] = [];
+  if (options.ledgerDir) ignoreDirs.push(path.resolve(cwd, options.ledgerDir));
+  if (options.proposalsDir) ignoreDirs.push(path.resolve(cwd, options.proposalsDir));
+  try {
+    const resolved = loadLearnSettings(options, env, repoRoot, cwd);
+    ignoreDirs.push(resolved.ledgerDir, resolved.proposalsDir);
+  } catch { /* validated below when actually needed */ }
+
   const files: LearnFileDiff[] = [];
   let inferredMedium: string | null = null;
 
@@ -676,7 +711,7 @@ async function collectFileDiffs(
     if (!isSafeRepoRelativePosix(entry.beforePath) || !isSafeRepoRelativePosix(entry.afterPath)) continue;
     if (entry.afterPath.startsWith('.bragi/') || entry.afterPath.includes('/.bragi/')) continue;
     const absAfter = path.resolve(repoRoot, entry.afterPath);
-    if (normalizedIgnores.some((dir) => isInsideOrEqual(dir, absAfter))) continue;
+    if (ignoreDirs.some((dir) => isPathContainedIn(dir, absAfter))) continue;
 
     const beforeText = tryExecGit(['show', `${baseSha}:${entry.beforePath}`], repoRoot);
     const afterText = tryExecGit(['show', `${headSha}:${entry.afterPath}`], repoRoot);
@@ -725,7 +760,7 @@ function formatDryRunText(result: LearnResult): string {
 
 export function formatLearnSummary(result: LearnResult): string {
   if (result.dryRun) return formatDryRunText(result);
-  if (result.pairCount === 0 || result.candidates.length === 0) {
+  if (result.pairCount === 0 || (result.candidates.length === 0 && result.recurrence.length === 0)) {
     return `${result.message ?? 'No style rule candidates extracted.'}\n`;
   }
   const lines: string[] = [];
@@ -734,7 +769,18 @@ export function formatLearnSummary(result: LearnResult): string {
     const scopeLabel = c.scope === 'medium' ? `medium:${c.medium}` : c.scope === 'draft' ? `draft:${c.draft}` : 'global';
     lines.push(`${c.action}\t${idPart}\t${c.layer}\t${scopeLabel}\t${safeVisible(c.rule)}`);
   }
-  lines.push(`Summary: ${result.addedCount} added, ${result.proposedCount} proposed, ${result.skippedCount} skipped`);
+  if (result.recurrence.length > 0) {
+    lines.push('Recurring rules:');
+    for (const r of result.recurrence) {
+      lines.push(`recurrence\t${r.id}\t${r.known}\t${r.evidence.join(',')}\t${safeVisible(r.body)}`);
+    }
+  }
+  if (result.candidates.length > 0) {
+    const recSuffix = result.recurrence.length > 0 ? `, ${result.recurrence.length} recurring` : '';
+    lines.push(`Summary: ${result.addedCount} added, ${result.proposedCount} proposed, ${result.skippedCount} skipped${recSuffix}`);
+  } else {
+    lines.push(`Summary: 0 new candidates, ${result.recurrence.length} recurring rule(s) matched`);
+  }
   return `${lines.join('\n')}\n`;
 }
 
@@ -774,17 +820,7 @@ export async function runLearn(options: LearnOptions, io: LearnIo): Promise<Lear
   const cwd = io.cwd ? path.resolve(io.cwd) : process.cwd();
   const warnings: string[] = [];
 
-  // Pre-resolve configured ledger/proposals if available so --from-git ignores Bragi's own rule folders.
-  const ignoreDirs: string[] = [];
-  if (options.ledgerDir) ignoreDirs.push(path.resolve(cwd, options.ledgerDir));
-  if (options.proposalsDir) ignoreDirs.push(path.resolve(cwd, options.proposalsDir));
-  try {
-    const preSettings = loadSettings(options.configPath ? { ...io.env, BRAGI_CONFIG: path.resolve(cwd, options.configPath) } : io.env);
-    if (preSettings.ledgerDir) ignoreDirs.push(preSettings.ledgerDir);
-    if (preSettings.proposalsDir) ignoreDirs.push(preSettings.proposalsDir);
-  } catch { /* validated below when actually needed */ }
-
-  const collected = await collectFileDiffs(options, cwd, ignoreDirs);
+  const collected = await collectFileDiffs(options, cwd, io.env);
   const allPairs = collected.files.flatMap((f) => f.pairs);
   const effectiveMedium = options.medium?.trim() || collected.inferredMedium || null;
   const explicitScope = options.scope ?? null;
@@ -872,7 +908,7 @@ export async function runLearn(options: LearnOptions, io: LearnIo): Promise<Lear
 
   const rawOutput = io.complete
     ? await io.complete(prompt)
-    : await runConfiguredProvider(prompt, settings, io.env);
+    : await runConfiguredProvider(prompt, settings, io.env, io.fetch);
 
   const parsed = parseDistillOutput(rawOutput, {
     pairIds: allPairs.map((p) => p.id),
@@ -906,7 +942,9 @@ export async function runLearn(options: LearnOptions, io: LearnIo): Promise<Lear
       proposedCount: 0,
       skippedCount: 0,
       warnings,
-      message: 'No reusable style rule candidates found in these edits.',
+      message: recurrence.length > 0
+        ? `${recurrence.length} existing rule(s) recurred in these edits; no new candidates needed.`
+        : 'No reusable style rule candidates found in these edits.',
     };
   }
 

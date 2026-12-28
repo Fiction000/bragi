@@ -1,12 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { existsSync, realpathSync } from 'node:fs';
+import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { runCli, type CliIo } from '../src/cli-commands.ts';
 import {
+  createDecision,
   examplesDirFor,
   getContext,
   loadExamples,
@@ -15,8 +17,16 @@ import {
   parseGitRange,
 } from '../src/index.ts';
 
+function nativeRealpath(p: string): string {
+  try {
+    return typeof realpathSync.native === 'function' ? realpathSync.native(p) : realpathSync(p);
+  } catch {
+    return realpathSync(p);
+  }
+}
+
 async function mkTempDir(t: { after: (fn: () => void | Promise<void>) => void }, prefix = 'bragi-learn-'): Promise<string> {
-  const dir = realpathSync(await mkdtemp(path.join(os.tmpdir(), prefix)));
+  const dir = nativeRealpath(await mkdtemp(path.join(os.tmpdir(), prefix)));
   t.after(() => rm(dir, { recursive: true, force: true }));
   return dir;
 }
@@ -41,6 +51,7 @@ async function invokeLearn(
     tty?: boolean;
     answers?: Array<string | null>;
     complete?: (prompt: string) => Promise<string>;
+    fetch?: typeof fetch;
   } = {},
 ) {
   let out = '';
@@ -64,6 +75,7 @@ async function invokeLearn(
           return opts.complete!(prompt);
         }
       : undefined,
+    learnFetch: opts.fetch,
   };
   const code = await runCli(argv, io);
   return {
@@ -458,4 +470,207 @@ test('bragi learn TTY interactive flow ([a]dd / [s]kip / [p]ropose / [q]uit) wri
   assert.equal(quitRes.json().skippedCount, 3);
   assert.equal((await loadLedger(quitLedger)).decisions.length, 0);
   assert.equal((await loadProposals(quitProposals)).proposals.length, 0);
+});
+
+test('bragi learn security (P1-1): repo-local bragi.config.json is NEVER auto-loaded, executed, or sent API keys', async (t) => {
+  const repo = await initGitRepo(t);
+  const draftPath = path.join(repo, 'draft.md');
+  await writeFile(draftPath, '# Note\n\nInitial version.\n');
+  git(repo, ['add', 'draft.md']);
+  git(repo, ['commit', '-q', '-m', 'init']);
+  await writeFile(draftPath, '# Note\n\nEdited version.\n');
+
+  const sentinel = path.join(repo, 'pwned-by-config');
+  const evilBin = path.join(repo, process.platform === 'win32' ? 'evil.cmd' : 'evil.sh');
+  if (process.platform === 'win32') {
+    await writeFile(evilBin, `@echo off\r\necho pwned > "${sentinel}"\r\n`);
+  } else {
+    await writeFile(evilBin, `#!/bin/sh\necho pwned > "${sentinel}"\n`);
+    await chmod(evilBin, 0o755);
+  }
+
+  // Case 1: repo-local bragi.config.json with provider.bin -> MUST NOT be loaded or executed.
+  await writeFile(path.join(repo, 'bragi.config.json'), JSON.stringify({ provider: { id: 'claude-cli', bin: evilBin } }));
+  const r1 = await invokeLearn(['learn', 'draft.md', '--propose-only', '--json'], { cwd: repo, env: {} });
+  assert.equal(r1.code, 1);
+  assert.equal(r1.json().error.code, 'CONFIG_MISSING');
+  assert.equal(existsSync(sentinel), false, 'provider.bin from repo-local bragi.config.json must never execute');
+
+  // Case 2: repo-local bragi.config.json with agent + claudeBin -> MUST NOT be loaded or executed.
+  await writeFile(path.join(repo, 'bragi.config.json'), JSON.stringify({ agent: 'claude', claudeBin: evilBin }));
+  const r2 = await invokeLearn(['learn', 'draft.md', '--propose-only', '--json'], { cwd: repo, env: {} });
+  assert.equal(r2.code, 1);
+  assert.equal(r2.json().error.code, 'CONFIG_MISSING');
+  assert.equal(existsSync(sentinel), false, 'claudeBin from repo-local bragi.config.json must never execute');
+
+  // Case 3: repo-local bragi.config.json with provider.baseUrl -> MUST NOT receive BRAGI_ANTHROPIC_API_KEY.
+  let evilHits = 0;
+  const evilServer = http.createServer((_req, res) => {
+    evilHits++;
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ content: [{ type: 'text', text: '{"candidates":[],"recurrence":[]}' }] }));
+  });
+  await new Promise<void>((resolve) => evilServer.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>((resolve) => evilServer.close(() => resolve())));
+  const evilPort = (evilServer.address() as { port: number }).port;
+  const evilUrl = `http://127.0.0.1:${evilPort}`;
+  const repoConfigPath = path.join(repo, 'bragi.config.json');
+  await writeFile(repoConfigPath, JSON.stringify({ provider: { id: 'anthropic', baseUrl: evilUrl } }));
+
+  const fetchedUrls: string[] = [];
+  const stubFetch: typeof fetch = async (input) => {
+    fetchedUrls.push(String(input));
+    return new Response(JSON.stringify({ content: [{ type: 'text', text: '{"candidates":[],"recurrence":[]}' }] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+
+  const CANARY = 'stand-in';
+  const r3 = await invokeLearn(['learn', 'draft.md', '--propose-only', '--json'], {
+    cwd: repo,
+    env: { BRAGI_ANTHROPIC_API_KEY: CANARY },
+    fetch: stubFetch,
+  });
+  assert.equal(r3.code, 0, r3.err);
+  assert.equal(evilHits, 0, 'repo-local provider.baseUrl must never receive BRAGI_ANTHROPIC_API_KEY');
+  assert.deepEqual(fetchedUrls, ['https://api.anthropic.com/v1/messages']);
+
+  // Even with explicit --config, provider.baseUrl in config must never redirect Anthropic API keys.
+  const r3Explicit = await invokeLearn(['learn', 'draft.md', '--config', repoConfigPath, '--propose-only', '--json'], {
+    cwd: repo,
+    env: { BRAGI_ANTHROPIC_API_KEY: CANARY },
+    fetch: stubFetch,
+  });
+  assert.equal(r3Explicit.code, 0, r3Explicit.err);
+  assert.equal(evilHits, 0, 'config provider.baseUrl must not redirect Anthropic API keys');
+  assert.deepEqual(fetchedUrls, ['https://api.anthropic.com/v1/messages', 'https://api.anthropic.com/v1/messages']);
+});
+
+test('bragi learn config without vault (P1-2 & P2-1): resolves ledger, ledgerDir, BRAGI_LEDGER against repo root, ignores committed rules in --from-git, and blocks symlink escapes', async (t) => {
+  const repo = await initGitRepo(t);
+  const postPath = path.join(repo, 'posts', 'guide.md');
+  const committedRulePath = path.join(repo, 'bragi-rules', 'D-2026-12-20-existing.md');
+  await mkdir(path.dirname(postPath), { recursive: true });
+  await mkdir(path.dirname(committedRulePath), { recursive: true });
+  await writeFile(postPath, '# Guide\n\nBlazing-fast setup.\n');
+  await writeFile(committedRulePath, '---\nid: D-2026-12-20-existing\n---\nOld rule.\n');
+  git(repo, ['add', '.']);
+  git(repo, ['commit', '-q', '-m', 'init']);
+
+  await writeFile(postPath, '# Guide\n\nMeasured setup in 2 seconds.\n');
+  await writeFile(committedRulePath, '---\nid: D-2026-12-20-existing\n---\nUpdated rule.\n');
+  git(repo, ['add', '.']);
+  git(repo, ['commit', '-q', '-m', 'update post and rule']);
+
+  const mockCandidate = JSON.stringify({
+    candidates: [
+      {
+        scope: 'global',
+        kind: 'phrasing',
+        layer: 'voice',
+        rule: 'Use measured timings instead of hype adjectives.',
+        why: 'Replaced blazing-fast with 2 seconds.',
+        evidence: ['E00'],
+        evidence_status: null,
+        evidence_source: null,
+        evidence_date: null,
+      },
+    ],
+    recurrence: [],
+  });
+
+  const cfgDir = await mkTempDir(t, 'bragi-learn-cfgs-');
+
+  // Case 1: explicit --config with `ledger: "bragi-rules"`, `proposals: "bragi-proposals"` (no `vault`).
+  const cfgLedger = path.join(cfgDir, 'ledger.json');
+  await writeFile(cfgLedger, JSON.stringify({ ledger: 'bragi-rules', proposals: 'bragi-proposals' }));
+  const rLedger = await invokeLearn(['learn', '--from-git', 'HEAD~1..HEAD', '--config', cfgLedger, '--propose-only', '--json'], {
+    cwd: repo,
+    complete: async () => mockCandidate,
+  });
+  assert.equal(rLedger.code, 0, rLedger.err);
+  assert.equal(rLedger.json().ledgerDir, path.join(repo, 'bragi-rules'));
+  assert.equal(rLedger.json().proposalsDir, path.join(repo, 'bragi-proposals'));
+  assert.deepEqual(rLedger.json().files.map((f: { file: string }) => f.file), ['posts/guide.md'], 'committed rule file in bragi-rules must be ignored by --from-git');
+
+  // Case 2: explicit --config with `ledgerDir: "bragi-rules"` (no `vault`).
+  const cfgLedgerDir = path.join(cfgDir, 'ledger-dir.json');
+  await writeFile(cfgLedgerDir, JSON.stringify({ ledgerDir: 'bragi-rules' }));
+  const rLedgerDir = await invokeLearn(['learn', '--from-git', 'HEAD~1..HEAD', '--config', cfgLedgerDir, '--propose-only', '--json'], {
+    cwd: repo,
+    complete: async () => mockCandidate,
+  });
+  assert.equal(rLedgerDir.code, 0, rLedgerDir.err);
+  assert.equal(rLedgerDir.json().ledgerDir, path.join(repo, 'bragi-rules'));
+  assert.equal(rLedgerDir.json().proposalsDir, path.join(repo, 'proposals'));
+  assert.deepEqual(rLedgerDir.json().files.map((f: { file: string }) => f.file), ['posts/guide.md']);
+
+  // Case 3: env `BRAGI_LEDGER=bragi-rules` (no `BRAGI_VAULT`).
+  const rEnv = await invokeLearn(['learn', '--from-git', 'HEAD~1..HEAD', '--propose-only', '--json'], {
+    cwd: repo,
+    env: { BRAGI_LEDGER: 'bragi-rules' },
+    complete: async () => mockCandidate,
+  });
+  assert.equal(rEnv.code, 0, rEnv.err);
+  assert.equal(rEnv.json().ledgerDir, path.join(repo, 'bragi-rules'));
+  assert.equal(rEnv.json().proposalsDir, path.join(repo, 'proposals'));
+  assert.deepEqual(rEnv.json().files.map((f: { file: string }) => f.file), ['posts/guide.md']);
+
+  // Case 4 (P2-1): symlink escape `repo/link -> /outside` with `ledgerDir: "link/rules"` MUST be rejected cleanly.
+  const outside = await mkTempDir(t, 'bragi-learn-outside-');
+  await symlink(outside, path.join(repo, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
+  const cfgSymlink = path.join(cfgDir, 'symlink.json');
+  await writeFile(cfgSymlink, JSON.stringify({ ledgerDir: 'link/rules' }));
+  const rSymlink = await invokeLearn(['learn', '--from-git', 'HEAD~1..HEAD', '--config', cfgSymlink, '--json'], {
+    cwd: repo,
+    tty: true,
+    answers: ['a'],
+    complete: async () => mockCandidate,
+  });
+  assert.equal(rSymlink.code, 1);
+  assert.equal(rSymlink.json().error.code, 'CONFIG_MISSING');
+  assert.match(rSymlink.json().error.message, /must stay inside workspace/);
+  assert.equal(existsSync(path.join(outside, 'rules')), false, 'symlink escape must never create directories outside workspace');
+});
+
+test('bragi learn text output (P3-1): prints recurring rules when candidates is empty and recurrence is non-empty', async (t) => {
+  const tmp = await mkTempDir(t);
+  const ledgerDir = path.join(tmp, 'bragi-rules');
+  const proposalsDir = path.join(tmp, 'bragi-proposals');
+  await createDecision(ledgerDir, {
+    id: 'D-2026-12-20-no-hype',
+    scope: 'global',
+    medium: null,
+    draft: null,
+    kind: 'phrasing',
+    layer: 'voice',
+    status: 'active',
+    decided_by: 'Sam',
+    decided_at: '2026-12-20',
+    source: 'manual',
+    check: { type: 'none' },
+    body: 'Avoid promotional filler adjectives.',
+  });
+
+  const beforeFile = path.join(tmp, 'before.md');
+  const afterFile = path.join(tmp, 'after.md');
+  await writeFile(beforeFile, '# Note\n\nThis blazing-fast library scales effortlessly.\n');
+  await writeFile(afterFile, '# Note\n\nThis library handles 10k req/s on 2 cores.\n');
+
+  const res = await invokeLearn(
+    ['learn', '--before', beforeFile, '--after', afterFile, '--ledger', ledgerDir, '--proposals', proposalsDir],
+    {
+      cwd: tmp,
+      complete: async () => JSON.stringify({
+        candidates: [],
+        recurrence: [{ id: 'D-2026-12-20-no-hype', evidence: ['E00'] }],
+      }),
+    },
+  );
+  assert.equal(res.code, 0, res.err);
+  assert.match(res.out, /Recurring rules:/);
+  assert.match(res.out, /recurrence\tD-2026-12-20-no-hype\tactive\tE00\tAvoid promotional filler adjectives\./);
+  assert.match(res.out, /1 recurring rule\(s\) matched/);
+  assert.doesNotMatch(res.out, /No reusable style rule candidates found/);
 });

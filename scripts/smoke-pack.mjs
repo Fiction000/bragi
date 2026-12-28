@@ -245,9 +245,41 @@ export async function runSmokePack(tarballPath) {
       shell: process.platform === 'win32',
     });
     assert.match(helpOut.stdout, new RegExp(`bragi ${expectedVersion.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+    assert.match(helpOut.stdout, /bragi learn/);
     assert.match(helpOut.stdout, /bragi doctor/);
     assert.match(helpOut.stdout, /bragi submit/);
     assert.match(helpOut.stdout, /bragi connect/);
+
+    // 2b. bragi learn --help & offline --before/--after --dry-run --json
+    const learnHelp = await execFileAsync(bragiBin, ['learn', '--help'], {
+      cwd: tmpRoot,
+      env,
+      shell: process.platform === 'win32',
+    });
+    assert.match(`${learnHelp.stdout}\n${learnHelp.stderr}`, /bragi learn/);
+
+    const learnBefore = path.join(tmpRoot, 'learn-before.md');
+    const learnAfter = path.join(tmpRoot, 'learn-after.md');
+    await writeFile(learnBefore, '# Draft\n\nSQLite WAL mode is a game-changer for blazing-fast reads.\n');
+    await writeFile(learnAfter, '# Draft\n\nSQLite WAL mode cut p95 read latency from 42 ms to 6 ms.\n');
+    const learnDry = await execFileAsync(
+      bragiBin,
+      ['learn', '--before', learnBefore, '--after', learnAfter, '--medium', 'blog', '--dry-run', '--json'],
+      {
+        cwd: tmpRoot,
+        env,
+        shell: process.platform === 'win32',
+      },
+    );
+    const learnReport = JSON.parse(learnDry.stdout);
+    assert.equal(learnReport.mode, 'before-after');
+    assert.equal(learnReport.dryRun, true);
+    assert.equal(learnReport.governance, 'dry-run');
+    assert.equal(learnReport.medium, 'blog');
+    assert.equal(learnReport.pairCount, 1);
+    assert.equal(learnReport.files.length, 1);
+    assert.equal(learnReport.files[0].pairs[0].before, 'SQLite WAL mode is a game-changer for blazing-fast reads.');
+    assert.equal(learnReport.files[0].pairs[0].after, 'SQLite WAL mode cut p95 read latency from 42 ms to 6 ms.');
 
     // 3. bragi doctor (real MCP server stdio ping outside repo checkout!)
     const doctorEnv = { ...env, BRAGI_VAULT: vaultDir };

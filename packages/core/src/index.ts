@@ -21,6 +21,7 @@ export * from './proposals.ts';
 export * from './edit-volume.ts';
 export { setArchived, type ArchivedValue } from './archive.ts';
 export * from './judgments.ts';
+export * from './learn.ts';
 export * from './review.ts';
 export * from './copy-service.ts';
 export * from './submit.ts';

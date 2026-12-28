@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -154,6 +154,40 @@ test('settings: layout "plain" defaults drafts/ledger/proposals to .bragi/{runs,
     assert.equal(envWin.draftsRoot, path.normalize('/abs/runs'));
     assert.equal(envWin.ledgerDir, path.normalize('/abs/ledger'));
     assert.equal(envWin.proposalsDir, path.resolve('/v/.bragi/proposals'));
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('settings: ledgerDir supports non-hidden custom paths (e.g. Obsidian bragi-rules/) and rejects workspace escape', async () => {
+  const dir = await tmp();
+  try {
+    const file = path.join(dir, 'bragi.json');
+    await writeFile(file, JSON.stringify({ layout: 'plain', vault: '/v', ledgerDir: 'bragi-rules', proposals: 'bragi-proposals' }));
+    const visible = loadSettings({ BRAGI_CONFIG: file });
+    assert.equal(visible.warnings.length, 0);
+    assert.equal(visible.ledgerDir, path.resolve('/v/bragi-rules'));
+    assert.equal(visible.proposalsDir, path.resolve('/v/bragi-proposals'));
+
+    // Explicit `ledger` and BRAGI_LEDGER still take precedence over `ledgerDir`.
+    await writeFile(file, JSON.stringify({ vault: '/v', ledger: 'preferred-rules', ledgerDir: 'bragi-rules' }));
+    assert.equal(loadSettings({ BRAGI_CONFIG: file }).ledgerDir, path.resolve('/v/preferred-rules'));
+    assert.equal(loadSettings({ BRAGI_CONFIG: file, BRAGI_LEDGER: '/env/rules' }).ledgerDir, path.normalize('/env/rules'));
+
+    // Path-traversal, out-of-vault absolute paths, and symlink escapes in ledgerDir are rejected.
+    for (const bad of ['../outside', 'rules/../../outside', '/outside/rules', 'bad\0path']) {
+      await writeFile(file, JSON.stringify({ vault: '/v', ledgerDir: bad }));
+      assert.throws(() => loadSettings({ BRAGI_CONFIG: file }), ConfigError, `ledgerDir=${bad}`);
+    }
+    for (const badNoVault of ['../outside', '/outside/rules']) {
+      await writeFile(file, JSON.stringify({ ledgerDir: badNoVault }));
+      assert.throws(() => loadSettings({ BRAGI_CONFIG: file }), ConfigError, `no-vault ledgerDir=${badNoVault}`);
+    }
+    const realVault = path.join(dir, 'vault');
+    const outsideDir = path.join(dir, 'outside');
+    await mkdir(realVault, { recursive: true });
+    await mkdir(outsideDir, { recursive: true });
+    await symlink(outsideDir, path.join(realVault, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
+    await writeFile(file, JSON.stringify({ vault: realVault, ledgerDir: 'link/rules' }));
+    assert.throws(() => loadSettings({ BRAGI_CONFIG: file }), ConfigError, 'symlink escape inside vault must be rejected');
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 

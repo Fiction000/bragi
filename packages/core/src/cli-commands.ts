@@ -26,6 +26,7 @@ import { proposeDecisionFor, UnknownDraft } from './service.ts';
 import { MAX_REVIEW_REPORT_BYTES, MAX_SUBMIT_CONTENT_BYTES, sanitizeSlugFromFilename, submitDraft } from './submit.ts';
 import { CONNECT_CLIENT_IDS, connectClients, type ConnectClientId } from './mcp-connect.ts';
 import { renderDoctorReport, runDoctor } from './doctor.ts';
+import { formatLearnSummary, LearnUsageError, runLearn } from './learn.ts';
 import { createCliReader, draftsRootOf, mcpTokenPath, openWorkspaceStore, rotateMcpToken, showMcpToken } from './cli-store.ts';
 
 export interface CliIo {
@@ -40,6 +41,12 @@ export interface CliIo {
   readStdin?: () => Promise<Buffer>;
   /** How `import apple-notes` reads Notes (default: osascript). */
   appleNotes?: AppleNotesFetcher;
+  /** Optional working directory override for `bragi learn` tests. */
+  cwd?: string;
+  /** Optional AI completion override for `bragi learn` offline tests. */
+  learnComplete?: (prompt: string) => Promise<string>;
+  /** Optional fetch override for `bragi learn` HTTP provider tests. */
+  learnFetch?: typeof fetch;
 }
 
 /** Error code → exit code. Anything not listed is 1. */
@@ -55,7 +62,7 @@ export const EXIT_CODES: Readonly<Record<string, number>> = {
 export const EXIT_PARTIAL = 10;
 
 /** Single-word top-level commands routed through runCli (positionals start at index 1). */
-export const SINGLE_WORD_COMMANDS = new Set(['submit', 'connect', 'doctor']);
+export const SINGLE_WORD_COMMANDS = new Set(['learn', 'submit', 'connect', 'doctor']);
 
 /** Both `bragi docs` and the dispatch in bragi.ts read this: a first word here is a new-style command. */
 export const CLI_GROUPS = new Set(['docs', 'patch', 'decision', 'review', 'webhook', 'index', 'mcp', 'import', 'copy', ...SINGLE_WORD_COMMANDS]);
@@ -511,6 +518,56 @@ const COMMANDS: Record<string, Command> = {
       return { value: r, text: `${change_set_id}\t${r.status}${r.recorded ? '' : ' (already recorded)'}\n` };
     },
   },
+  learn: {
+    usage: 'bragi learn [<file.md> | --file <path> | --from-git <range> | --before <old.md> --after <new.md>] [--medium <name>] [--scope global|medium|draft] [--dry-run] [--propose-only] [--ledger <dir>] [--proposals <dir>] [--config <path>] [--json]',
+    options: {
+      file: s,
+      'from-git': s,
+      before: s,
+      after: s,
+      medium: s,
+      scope: s,
+      'dry-run': { type: 'boolean' },
+      'propose-only': { type: 'boolean' },
+      config: s,
+      ...LEDGER_OPTIONS,
+    },
+    positionals: [0, 1],
+    async run({ flags, args, io }) {
+      const fileFlag = str(flags, 'file');
+      if (args[0] !== undefined && fileFlag !== undefined) {
+        throw new UsageError('pass either <file.md> or --file <path>, not both');
+      }
+      const scope = oneOf(flags, 'scope', SCOPES);
+      const result = await runLearn(
+        {
+          file: args[0] ?? fileFlag,
+          fromGit: str(flags, 'from-git'),
+          before: str(flags, 'before'),
+          after: str(flags, 'after'),
+          medium: str(flags, 'medium'),
+          scope,
+          dryRun: Boolean(flags['dry-run']),
+          proposeOnly: Boolean(flags['propose-only']),
+          ledgerDir: str(flags, 'ledger'),
+          proposalsDir: str(flags, 'proposals'),
+          configPath: str(flags, 'config'),
+          workspaceRoot: str(flags, 'workspace-root'),
+        },
+        {
+          stderr: io.stderr,
+          env: io.env,
+          isTTY: io.isTTY,
+          readLine: () => io.readLine(),
+          cwd: io.cwd,
+          complete: io.learnComplete,
+          fetch: io.learnFetch,
+        },
+      );
+      for (const w of result.warnings) io.stderr.write(`bragi: ${visible(w)}\n`);
+      return { value: result, text: formatLearnSummary(result) };
+    },
+  },
   submit: {
     usage: 'bragi submit <file|-> [--slug s] [--channel c | --medium m] [--title t] [--target-id id] [--version v] [--review-report path] [--repo owner/repo] [--branch b] [--pr num|url]... [--author-agent name] [--idempotency-key key] [--new-version] [--editor-url url] [--drafts-root dir] [--json]',
     options: {
@@ -738,7 +795,7 @@ function checkReviewInput(v: unknown): asserts v is RecordReviewInput {
 /** Any thrown value as the error body and its exit code. Messages are the services' own: they never hold file contents. */
 export function cliError(e: unknown): { body: { error: { code: string; message: string; retryable: boolean } & Record<string, unknown> }; exit: number } {
   let body: { error: { code: string; message: string; retryable: boolean } & Record<string, unknown> };
-  if (e instanceof UsageError) body = { error: { code: 'USAGE', message: e.message, retryable: false } };
+  if (e instanceof UsageError || e instanceof LearnUsageError) body = { error: { code: 'USAGE', message: e.message, retryable: false } };
   else if (e instanceof BragiToolError) body = e.toJSON();
   else if (e instanceof SourceError) body = { error: { code: e.code, message: e.message, retryable: e.code === 'STALE_BASE_HASH' || e.code === 'NETWORK_OFFLINE' } };
   else if (e instanceof StoreError) body = { error: { code: e.code, message: e.message, retryable: e.code === 'STORE_BUSY' } };

@@ -849,6 +849,7 @@ export default function OnboardingFlow({ onDone }: { onDone: (nextUrl?: string) 
                 {step4Copy[0]}
               </h1>
               <p
+                key={editPhase}
                 className={`ob-sub${editPhase === 'saveFailed' ? ' is-alert' : ''}`}
                 role={editPhase === 'saveFailed' ? 'alert' : undefined}
               >

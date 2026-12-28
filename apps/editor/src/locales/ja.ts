@@ -1528,7 +1528,7 @@ export default {
   "ob.edit.learnedSub": "「編集画面を開く」を押すと、スタイルルールに 1 件追加されます。次の下書きから使われます。",
   "ob.edit.learnedSubNone": "「編集画面を開く」を押すと、スタイルルールに 1 件追加されます。エージェントをつなぐと、次の下書きに使われます。",
   "ob.edit.saveFailedTitle": "スタイルルールを保存できませんでした",
-  "ob.edit.saveFailedSub": "設定は保存しました。このルールは追加されていません。下書きを編集したあと、あとから追加できます。",
+  "ob.edit.saveFailedSub": "設定は保存しました。このルールは追加されていません。下書きを編集したあとで追加できます。",
   "ob.edit.inputAria": "直す言葉を入力",
   "ob.edit.applyQuick": "「{after}」にする",
   "ob.edit.confirmEdit": "直す",

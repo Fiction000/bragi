@@ -325,3 +325,63 @@ test('Direction A: missing-folder recovery hides Skip on Steps 1 and 2 and prese
     await app.close();
   }
 });
+
+test('Direction A: shows an honest non-silent alert when initialRuleSaved is false and continues without re-posting /api/setup', async ({ page }) => {
+  const app = await startDesktopFixture({ clis: ['claude'] });
+  const repo = path.join(app.home, 'notes');
+  const ledgerDir = path.join(repo, '.bragi', 'ledger');
+  try {
+    await mkdir(repo, { recursive: true });
+    await writeFile(path.join(repo, 'draft.md'), '# 下書き\n\n本文。\n');
+
+    await page.setViewportSize({ width: 640, height: 480 });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.goto(`${app.origin}/?lang=ja`);
+
+    await page.getByRole('button', { name: 'はじめる' }).click();
+    await page.getByRole('button', { name: /フォルダ \/ ローカル Git リポジトリ/ }).click();
+    await page.getByRole('textbox', { name: 'フォルダのパス' }).fill(repo);
+    await page.getByRole('button', { name: '確認' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'notes の原稿 1 件' })).toBeVisible();
+
+    await page.getByRole('button', { name: '次へ' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Claude Codeが見つかりました' })).toBeVisible();
+    await page.getByRole('button', { name: '次へ' }).click();
+
+    // Edit sentence and opt into "ルールに追加"
+    await page.getByRole('button', { name: '開始いたします' }).click();
+    await page.getByRole('button', { name: '「始めます」にする' }).click();
+    await page.getByRole('button', { name: 'ルールに追加' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: '追加の準備ができました' })).toBeVisible();
+
+    // Make .bragi/ledger read-only so real POST /api/setup succeeds with initialRuleSaved: false.
+    await mkdir(ledgerDir, { recursive: true });
+    await chmod(ledgerDir, 0o555);
+
+    let setupPosts = 0;
+    page.on('request', req => {
+      if (req.method() === 'POST' && new URL(req.url()).pathname === '/api/setup') setupPosts += 1;
+    });
+
+    const setupRespPromise = page.waitForResponse(
+      res => res.request().method() === 'POST' && new URL(res.url()).pathname === '/api/setup',
+    );
+    await page.getByRole('button', { name: '編集画面を開く' }).click();
+    const setupResp = await setupRespPromise;
+    expect(setupResp.status()).toBe(200);
+    expect((await setupResp.json()).initialRuleSaved).toBe(false);
+
+    // Must NOT silently open the dashboard or leave a fake "ready to add" message.
+    await expect(page.getByRole('heading', { level: 1, name: 'スタイルルールを保存できませんでした' })).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('このルールは追加されていません');
+    await expect(page.getByRole('button', { name: '戻る' })).toHaveCount(0);
+
+    // Continue button transitions to dashboard without sending a second POST /api/setup (which would 409).
+    await page.getByRole('button', { name: '編集画面へ進む' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible({ timeout: 15_000 });
+    expect(setupPosts).toBe(1);
+  } finally {
+    await chmod(ledgerDir, 0o755).catch(() => {});
+    await app.close();
+  }
+});

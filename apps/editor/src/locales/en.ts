@@ -1530,11 +1530,14 @@ const en: Record<keyof typeof ja, Message> = {
   "ob.edit.learnedTitle": "Ready to add",
   "ob.edit.learnedSub": "This rule will be added when you press “Open editor”. It will apply from the next draft.",
   "ob.edit.learnedSubNone": "This rule will be added when you press “Open editor”. Connect an agent to use it in your next draft.",
+  "ob.edit.saveFailedTitle": "Couldn't save the style rule",
+  "ob.edit.saveFailedSub": "Setup is saved, but this rule wasn't added. You can add rules later after editing a draft.",
   "ob.edit.inputAria": "Edit the underlined phrase",
   "ob.edit.applyQuick": "Change to “{after}”",
   "ob.edit.confirmEdit": "Apply",
   "ob.edit.addRule": "Add rule",
   "ob.edit.openEditor": "Open editor",
+  "ob.edit.continueEditor": "Continue to editor",
   "ob.edit.opening": "Opening…",
 };
 

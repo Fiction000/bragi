@@ -24,7 +24,7 @@ On Linux or Windows, use the [local web editor and CLI](#cli) (Node.js 22.18+).
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
 </p>
 
-[All Releases](https://github.com/Fiction000/bragi/releases) · [Quick Start](#quick-start-in-3-steps) · [Inside the App](#inside-the-app) · [Measured Results](#measured-results) · [CLI &amp; MCP](#cli) · [Technical Reference](docs/reference.md)
+[All Releases](https://github.com/Fiction000/bragi/releases) · [Two Ways to Use Bragi](#two-ways-to-use-bragi) · [English Example](#example-from-one-edit-to-scoped-mcp-context) · [Inside the App](#inside-the-app) · [Measured Results](#measured-results) · [CLI &amp; MCP](#cli) · [Technical Reference](docs/reference.md)
 
 <br>
 
@@ -36,13 +36,92 @@ On Linux or Windows, use the [local web editor and CLI](#cli) (Node.js 22.18+).
 
 ---
 
-## Quick Start in 3 Steps
+## Two Ways to Use Bragi
+
+### 1. Keep your own editor (Obsidian, VS Code, Neovim, etc.)
+
+No desktop app required. Runs on macOS, Linux, and Windows (Node.js 22.18+, 0 runtime dependencies). Edit Markdown files in your existing repo or vault, extract rules from your `git diff` (or any two files), and serve only matching rules over MCP:
+
+```sh
+# Preview diff hunks offline (deterministic JSON, no LLM call, nothing written)
+npx bragi-cms learn posts/sqlite-wal-notes.md --dry-run --json
+
+# Extract scoped rules from unstaged/staged git diff and review interactively ([a]dd / [s]kip / [p]ropose / [q]uit)
+npx bragi-cms learn posts/sqlite-wal-notes.md --medium blog
+
+# Or learn from a commit range or outside git
+npx bragi-cms learn --from-git HEAD~1..HEAD --medium blog
+npx bragi-cms learn --before draft-v1.md --after draft-final.md --medium blog
+
+# Connect the MCP server to Claude Code, Cursor, Codex, etc. (or run `npx --package=bragi-cms bragi-mcp` directly)
+npx bragi-cms connect
+```
+
+`bragi learn` never silently writes to your rule ledger: in a TTY it prompts `[a]dd / [s]kip / [p]ropose / [q]uit` per candidate; in non-interactive shells (or with `--propose-only`) it writes pending proposals for later review instead of touching the ledger.
+
+> **Obsidian vault visibility:** By default, plain-folder workspaces store rules under `.bragi/ledger/`, which Obsidian hides because the folder starts with a dot. Set `"ledger": "bragi-rules"` (or `"ledgerDir": "bragi-rules"`) and `"proposals": "bragi-proposals"` in `bragi.config.json` — or export `BRAGI_LEDGER=bragi-rules` — so every rule file (`D-YYYY-MM-DD-*.md`) stays visible in Obsidian's file explorer and search.
+
+### 2. Dedicated visual diff editor (macOS app or local web UI)
 
 1. **Install Bragi** — Download [`Bragi-0.2.4-arm64.dmg`](https://github.com/Fiction000/bragi/releases/download/v0.2.4/Bragi-0.2.4-arm64.dmg) on macOS 14+ (Apple Silicon). On Linux or Windows, install Node.js 22.18 or later, then follow the [web editor setup instructions](#cli) for your shell.
 2. **Open a sample or your Markdown folder** — Choose **Try a sample first** to walk through two sample drafts, or point Bragi at any folder of Markdown files, including a local Git repo or an Obsidian vault. Your Markdown files stay in place.
 3. **Edit, finish, add a rule** — Revise with `⌘K` (or request a section review), then click **Finish editing** to save to your original file and see what changed. Bragi keeps a backup in `.bragi/backups/`. Add a suggested rule in one click, or save an edit as an example.
 
-> AI features (`⌘K` rewrites, section reviews, and finish-time suggested rules) use Codex CLI, Claude Code CLI, or an Anthropic API key. You can also **Start without an agent** to write, inspect diffs, and manage style rules right away, then connect an agent later in **Settings**.
+> AI features (`bragi learn` extraction, `⌘K` rewrites, section reviews, and finish-time suggested rules) use Codex CLI, Claude Code CLI, or an Anthropic API key (`BRAGI_AGENT=claude|codex|anthropic`). You can also **Start without an agent** (or use `bragi learn --dry-run`) to inspect diffs and manage Markdown rules offline.
+
+---
+
+## Example: From One Edit to Scoped MCP Context
+
+> *Illustrative English walkthrough showing the file format and scoping mechanics. For measured quantitative results from our 42-rule / 36-task Japanese evaluation, see [Measured Results](#measured-results) below.*
+
+**1. Before (AI draft in `posts/sqlite-wal-notes.md`)**
+
+```markdown
+SQLite WAL mode is a game-changer that unlocks blazing-fast concurrent reads
+and effortlessly eliminates database lock contention in production.
+```
+
+**2. After (your edit in Obsidian, VS Code, Neovim, or Bragi)**
+
+```markdown
+SQLite WAL mode lets readers run concurrently with a single writer, cutting
+p95 read latency from 42 ms to 6 ms under 20 concurrent workers.
+```
+
+**3. Extract and approve in the terminal**
+
+```sh
+BRAGI_AGENT=claude npx bragi-cms learn posts/sqlite-wal-notes.md --medium blog --ledger bragi-rules
+```
+
+Bragi pairs the changed blocks, proposes a scoped rule with its Before/After example, and asks `Action [a]dd / [s]kip / [p]ropose / [q]uit`. Choosing `a` writes one plain Markdown rule file (plus a linked Golden Example in `bragi-rules/examples/`):
+
+**4. Saved rule (`bragi-rules/D-2026-12-28-replace-promotional-adjectives-with-measured-numbers.md`)**
+
+```markdown
+---
+id: D-2026-12-28-replace-promotional-adjectives-with-measured-numbers
+scope: medium
+medium: blog
+draft: null
+kind: phrasing
+layer: voice
+status: active
+decided_by: Sam
+decided_at: 2026-12-28
+source: learn:git:posts/sqlite-wal-notes.md#E00
+check:
+  type: none
+---
+
+Replace promotional adjectives ("game-changer", "blazing-fast", "effortlessly") with the specific mechanism and measured numbers.
+```
+
+**5. Scoped retrieval over MCP (`get_context`)**
+
+- Next time an agent drafts a **blog** post and calls `get_context({ medium: "blog" })`, Bragi returns all `scope: global` rules plus `scope: medium (blog)` rules — including the rule above and its concrete Before → After Golden Example.
+- When an agent drafts an **X** post and calls `get_context({ medium: "x" })`, `blog`-scoped rules are excluded automatically so long-form blog conventions do not leak into short posts (and vice versa).
 
 ---
 
@@ -164,16 +243,18 @@ bragi --help
 
 On Windows (PowerShell), run `$env:BRAGI_CONFIG="$HOME\bragi.config.json"; npx --package=bragi-cms bragi-editor --desktop`, then visit `http://127.0.0.1:4317`.
 
-Quick CLI setup on a local folder:
+Quick CLI setup on a local folder (or Obsidian vault):
 
 ```sh
-mkdir -p ~/bragi/drafts ~/bragi/ledger
+mkdir -p ~/bragi/drafts ~/bragi/bragi-rules
 export BRAGI_VAULT=~/bragi
-export BRAGI_AGENT=claude      # optional: enables suggested rules & section review via Claude Code CLI
+export BRAGI_LEDGER=bragi-rules     # non-hidden folder so Obsidian shows rules in the sidebar
+export BRAGI_AGENT=claude           # optional: enables `bragi learn`, suggested rules & section review
 
-bragi connect                  # register Bragi MCP server and workflow skill with detected clients
-bragi submit ./draft.md        # register a draft and print its editor URL
-bragi-editor                   # start the local editor at http://127.0.0.1:4317
+bragi connect                       # register Bragi MCP server and workflow skill with detected clients
+bragi learn ./draft.md --medium blog  # extract style rules directly from your git diff (no editor switch)
+bragi submit ./draft.md             # optional: register a draft for the local visual editor
+bragi-editor                        # optional: start the local visual editor at http://127.0.0.1:4317
 ```
 
 To use Codex for rewrites, questions, section reviews, and rule suggestions, sign in with `codex login` and set `BRAGI_AGENT=codex`. Bragi uses the top-level `model` in your Codex settings when available. Set `BRAGI_AGENT_MODEL=gpt-6.3-astra` to choose Astra 6.3 explicitly. In desktop Settings, choose **Codex** under **Built-in AI agent**. **External agents (MCP)** controls which apps can access Bragi.

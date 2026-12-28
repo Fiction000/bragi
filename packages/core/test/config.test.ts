@@ -157,6 +157,31 @@ test('settings: layout "plain" defaults drafts/ledger/proposals to .bragi/{runs,
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+test('settings: ledgerDir supports non-hidden custom paths (e.g. Obsidian bragi-rules/) and rejects workspace escape', async () => {
+  const dir = await tmp();
+  try {
+    const file = path.join(dir, 'bragi.json');
+    await writeFile(file, JSON.stringify({ layout: 'plain', vault: '/v', ledgerDir: 'bragi-rules', proposals: 'bragi-proposals' }));
+    const visible = loadSettings({ BRAGI_CONFIG: file });
+    assert.equal(visible.warnings.length, 0);
+    assert.equal(visible.ledgerDir, path.resolve('/v/bragi-rules'));
+    assert.equal(visible.proposalsDir, path.resolve('/v/bragi-proposals'));
+
+    // Explicit `ledger` and BRAGI_LEDGER still take precedence over `ledgerDir`.
+    await writeFile(file, JSON.stringify({ vault: '/v', ledger: 'preferred-rules', ledgerDir: 'bragi-rules' }));
+    assert.equal(loadSettings({ BRAGI_CONFIG: file }).ledgerDir, path.resolve('/v/preferred-rules'));
+    assert.equal(loadSettings({ BRAGI_CONFIG: file, BRAGI_LEDGER: '/env/rules' }).ledgerDir, path.normalize('/env/rules'));
+
+    // Path-traversal and out-of-vault absolute paths in ledgerDir are rejected.
+    for (const bad of ['../outside', 'rules/../../outside', '/outside/rules', 'bad\0path']) {
+      await writeFile(file, JSON.stringify({ vault: '/v', ledgerDir: bad }));
+      assert.throws(() => loadSettings({ BRAGI_CONFIG: file }), ConfigError, `ledgerDir=${bad}`);
+    }
+    await writeFile(file, JSON.stringify({ ledgerDir: '../outside' }));
+    assert.throws(() => loadSettings({ BRAGI_CONFIG: file }), ConfigError, 'relative traversal without vault');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 // A newer version may write keys this one has never heard of; the file must stay usable (and must not be rewritten).
 const withFile = async (content: unknown, check: (file: string) => void) => {
   const dir = await tmp();

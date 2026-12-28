@@ -148,7 +148,7 @@ Nothing is found by a built-in path. Point Bragi at your folders with environmen
 | `BRAGI_CONFIG` | | Path of a JSON file with the keys in this table | none |
 | `BRAGI_VAULT` | `vault` | Root folder everything else resolves against | none |
 | `BRAGI_DRAFTS` | `drafts` | Folder with one sub-folder per article | `drafts` |
-| `BRAGI_LEDGER` | `ledger` | Style rules (decision ledger) folder | `ledger` |
+| `BRAGI_LEDGER` | `ledger` / `ledgerDir` | Style rules (decision ledger) folder (`ledgerDir` is a workspace-scoped alias; set e.g. `"bragi-rules"` so Obsidian displays rules outside hidden dotfiles) | `ledger` (`.bragi/ledger` in `plain` layout) |
 | `BRAGI_PROPOSALS` | `proposals` | Suggested rules folder, outside the ledger | `proposals` |
 | `BRAGI_TASKNOTES` | `taskNotes` | Notes with `key`, `kanban`, `due`, and `status` frontmatter for due dates | none |
 | `BRAGI_TASK_IDS` | `taskIds` | Regular expressions for task IDs mentioned in article files (env: separated by `\|\|\|`) | none |
@@ -185,6 +185,7 @@ Run `bragi <command> --help` for per-command options.
 
 ### Agent & workspace commands
 
+- `bragi learn [<file.md> | --file <path> | --from-git <range> | --before <old.md> --after <new.md>]` — extract scoped style rules from git diffs or file pairs (`--medium`, `--scope`, `--dry-run`, `--propose-only`, `--json`; interactive TTY `[a]dd / [s]kip / [p]ropose / [q]uit`, never silently writes to the ledger)
 - `bragi submit <file|->` — submit a draft and optional review report; prints the editor URL
 - `bragi connect` — register Bragi MCP server and workflow skill with detected clients
 - `bragi doctor` — diagnose config, folders, ledger, MCP server, clients, and editor HTTP

@@ -33,6 +33,7 @@ function topLevelHelp(version: string): string {
     '  bragi --help | -h',
     '',
     'agent & workspace commands (pass `<command> --help` for details):',
+    '  bragi learn [file|--from-git|--before/--after]  extract style rules from git diffs or file pairs',
     '  bragi submit <file|->        submit a draft and optional review report',
     '  bragi connect                register Bragi MCP server and workflow skill with clients',
     '  bragi doctor                 diagnose config, folders, ledger, MCP server, clients, and editor',
@@ -72,16 +73,47 @@ async function readStdinCapped(): Promise<Buffer> {
 
 const argv = process.argv.slice(2);
 if (CLI_GROUPS.has(commandWords(argv)[0] ?? '')) {
-  process.exitCode = await runCli(argv, {
-    stdout: process.stdout, stderr: process.stderr, env: process.env, isTTY: Boolean(process.stdin.isTTY && process.stdout.isTTY),
-    readLine: () => new Promise(resolve => {
-      const rl = createInterface({ input: process.stdin });
-      let answered = false;
-      rl.once('line', line => { answered = true; rl.close(); resolve(line); });
-      rl.once('close', () => { if (!answered) resolve(null); });
-    }),
-    readStdin: readStdinCapped,
-  });
+  let rl: ReturnType<typeof createInterface> | null = null;
+  const queuedLines: Array<string | null> = [];
+  let lineWaiter: ((line: string | null) => void) | null = null;
+  let rlClosed = false;
+  const readLine = (): Promise<string | null> => {
+    if (queuedLines.length > 0) return Promise.resolve(queuedLines.shift()!);
+    if (rlClosed) return Promise.resolve(null);
+    if (!rl) {
+      rl = createInterface({ input: process.stdin });
+      rl.on('line', (line) => {
+        if (lineWaiter) {
+          const resolve = lineWaiter;
+          lineWaiter = null;
+          resolve(line);
+        } else {
+          queuedLines.push(line);
+        }
+      });
+      rl.once('close', () => {
+        rlClosed = true;
+        if (lineWaiter) {
+          const resolve = lineWaiter;
+          lineWaiter = null;
+          resolve(null);
+        }
+      });
+    }
+    return new Promise((resolve) => {
+      lineWaiter = resolve;
+    });
+  };
+  const closeRl = () => { rl?.close(); };
+  try {
+    process.exitCode = await runCli(argv, {
+      stdout: process.stdout, stderr: process.stderr, env: process.env, isTTY: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+      readLine,
+      readStdin: readStdinCapped,
+    });
+  } finally {
+    closeRl();
+  }
 } else if (argv.length === 0) {
   process.stderr.write(topLevelHelp(readBragiVersion()));
   process.exitCode = 2;
@@ -150,7 +182,7 @@ try {
   } else {
     process.stderr.write(
       'usage: bragi context <draft> | bragi list | bragi candidates <draft> | bragi recurrence [draft] | bragi edit-volume <run-or-folder>  [--drafts-root dir] [--ledger dir] [--tasknotes dir] [--drafts-index file] [--github] [--archived] [--json]\n' +
-      '       bragi submit <file|-> | bragi connect | bragi doctor | bragi --help\n',
+      '       bragi learn [file|--from-git|--before/--after] | bragi submit <file|-> | bragi connect | bragi doctor | bragi --help\n',
     );
     process.exitCode = command ? 2 : values.help ? 0 : 2;
   }

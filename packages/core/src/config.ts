@@ -104,6 +104,8 @@ const fileSchema = z
     vault: z.string().min(1),
     drafts: z.string().min(1),
     ledger: z.string().min(1),
+    // Optional alias for `ledger` (e.g. "bragi-rules" for Obsidian visibility); validated to stay inside `vault`.
+    ledgerDir: z.string().min(1).refine((s) => !s.includes('\0'), 'must not contain NUL'),
     proposals: z.string().min(1),
     taskNotes: z.string().min(1).nullable(),
     author: z.string().min(1),
@@ -454,7 +456,26 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
   const vault = vaultRaw ? path.resolve(vaultRaw) : null;
   const defaults = file.layout === 'plain' ? PLAIN_DEFAULT_RELATIVE : DEFAULT_RELATIVE;
   const drafts = (pick('BRAGI_DRAFTS', 'drafts') as string | undefined) ?? defaults.drafts;
-  const ledger = (pick('BRAGI_LEDGER', 'ledger') as string | undefined) ?? defaults.ledger;
+  let validatedLedgerDir: string | undefined;
+  if (file.ledgerDir !== undefined) {
+    if (vault) {
+      const resolved = path.isAbsolute(file.ledgerDir) ? path.resolve(file.ledgerDir) : path.resolve(vault, file.ledgerDir);
+      const rel = path.relative(vault, resolved);
+      if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+        throw new ConfigError(`ledgerDir "${file.ledgerDir}" must stay inside vault "${vault}"`);
+      }
+      validatedLedgerDir = resolved;
+    } else if (path.isAbsolute(file.ledgerDir)) {
+      validatedLedgerDir = path.normalize(file.ledgerDir);
+    } else {
+      const normalized = path.posix.normalize(file.ledgerDir.replaceAll('\\', '/'));
+      if (normalized === '..' || normalized.startsWith('../')) {
+        throw new ConfigError(`ledgerDir "${file.ledgerDir}" must not traverse outside the workspace`);
+      }
+      validatedLedgerDir = file.ledgerDir;
+    }
+  }
+  const ledger = (env.BRAGI_LEDGER || file.ledger || validatedLedgerDir) ?? defaults.ledger;
   const proposals = (pick('BRAGI_PROPOSALS', 'proposals') as string | undefined) ?? defaults.proposals;
   const taskNotes = (env.BRAGI_TASKNOTES || file.taskNotes) ?? null;
   const author = (pick('BRAGI_AUTHOR', 'author') as string | undefined) ?? DEFAULT_AUTHOR;

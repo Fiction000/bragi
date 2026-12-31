@@ -2,6 +2,7 @@
 // are paired (before → after) and an agent is asked which of those edits show a judgment the next draft should keep.
 // This module is pure: it builds the pairs, the prompt and checks the agent's answer. Calling the agent and writing
 // proposals is the editor's job; nothing here touches the ledger. Only a person adopts a judgment.
+import { REGISTERS, registerField, registerKey, registerLabel, type RegisterField } from './register.ts';
 import {
   DATE,
   KINDS,
@@ -18,9 +19,10 @@ export type EditPair = { id: string; before: string; after: string };
  * (with the writer's own reason when they gave one).
  */
 export type ReviewFeedback = { id: string; status: 'applied' | 'dismissed'; quote: string; proposal: string; written?: string; rationale: string; reason?: string };
-export type KnownJudgment = { id: string; status: string; scope: string; medium?: string | null; body: string };
+export type KnownJudgment = { id: string; status: string; scope: string; medium?: string | null; register?: RegisterField; body: string };
 export type DistilledCandidate = {
   scope: 'medium' | 'global';
+  register?: RegisterField;
   kind: (typeof KINDS)[number];
   layer: Layer;
   rule: string;
@@ -94,6 +96,9 @@ Audience 層の出典・日付と推測ガード:
 - rule は、次の下書きを書くエージェントへの指示として、1〜2文の日本語で書く。「〜する」「〜しない」で終える。
 - why は、書き手が何をどう直していたかを1文で書く。
 - scope は global（どの媒体でも）か medium（この媒体だけ）。
+- register は文章の目的に応じてルールを限定する任意の項目。該当する ID（${REGISTERS.join(' / ')}）を一つ、複数なら配列で指定する。目的を問わず使えるルールなら null にする。
+- 口調や「〜だな〜」「〜んだよね」のような話し言葉の語尾、感情の強さを変えた直しは、必ず register を指定し、global の共通ルールにはしない。目的を特定できなければ、修正例（Golden Example）として残すにとどめ、ルール候補には含めない。
+- 既存の判断と適用する register が異なるときは、同じ判断の繰り返しに数えない。
 - kind は ${KINDS.join(' / ')} のどれか。表記や言い回しは phrasing、順序や節の立て方は structure、事実の扱いは fact-policy。
 - layer は ${LAYERS.join(' / ')} のどれか 1 つ。
 - evidence には、根拠にした直しの id を全部入れる。
@@ -106,7 +111,7 @@ Audience 層の出典・日付と推測ガード:
 {pairs}
 
 JSON だけを返してください。形:
-{"candidates":[{"scope":"global|medium","kind":"phrasing","layer":"voice","rule":"…","why":"…","evidence":["E00"],"evidence_status":null,"evidence_source":null,"evidence_date":null}],"recurrence":[{"id":"P-…またはD-…","evidence":["E00"]}]}`;
+{"candidates":[{"scope":"global|medium","register":null,"kind":"phrasing","layer":"voice","rule":"…","why":"…","evidence":["E00"],"evidence_status":null,"evidence_source":null,"evidence_date":null}],"recurrence":[{"id":"P-…またはD-…","evidence":["E00"]}]}`;
 
 const oneLine = (text: string, max: number) => text.replace(/\s+/g, ' ').trim().slice(0, max);
 
@@ -131,7 +136,7 @@ ${lines.join('\n')}
 
 export function buildDistillPrompt(input: { pairs: EditPair[]; known: KnownJudgment[]; slug: string; medium: string | null; notes?: string[]; reviews?: ReviewFeedback[] }): string {
   const known = input.known.length
-    ? input.known.map(k => `- ${k.id}（${k.status}・${k.scope}・${k.medium ?? '-'}）${k.body.replace(/\s+/g, ' ').slice(0, 160)}`).join('\n')
+    ? input.known.map(k => `- ${k.id}（${k.status}・${k.scope}・${k.medium ?? '-'}${registerLabel(k.register)}）${k.body.replace(/\s+/g, ' ').slice(0, 160)}`).join('\n')
     : '（なし）';
   const notes = input.notes?.filter(n => n.trim()).length ? `書き手が直しに付けたメモ:\n${input.notes.filter(n => n.trim()).map(n => `- ${n.trim()}`).join('\n')}\n\n` : '';
   const pairs = input.pairs.length || !input.reviews?.length ? input.pairs.map(p => `[${p.id}]\nbefore: ${p.before || '（なし）'}\nafter: ${p.after || '（削除）'}`).join('\n\n') : '（本文の直しはありません）';
@@ -199,6 +204,8 @@ export function parseDistillOutput(text: string, ctx: { pairIds: string[]; known
   for (const c of Array.isArray(raw?.candidates) ? raw.candidates : []) {
     const rule = str(c?.rule), evidence = ids(c?.evidence, pairIds);
     if (!rule || !evidence || !['medium', 'global'].includes(c?.scope)) continue;
+    const register = registerField.safeParse(c.register);
+    if (!register.success) continue; // Never turn a malformed restriction into an unrestricted rule.
     const kind: (typeof KINDS)[number] = (KINDS as readonly string[]).includes(c?.kind) ? c.kind : 'phrasing';
     let baseLayer: Layer;
     if (c?.layer === undefined || c?.layer === null) {
@@ -214,11 +221,14 @@ export function parseDistillOutput(text: string, ctx: { pairIds: string[]; known
       ? split.map(part => ({ layer: part.layer, rule: part.rule, kind: kindForSplitLayer(kind, part.layer) }))
       : [{ layer: baseLayer, rule, kind }];
     for (const item of items) {
-      const ruleKey = normalizeRuleKey(item.rule);
-      if (!ruleKey || seenRules.has(ruleKey)) continue;
+      const normalized = normalizeRuleKey(item.rule);
+      if (!normalized) continue;
+      const ruleKey = JSON.stringify([normalized, registerKey(register.data)]);
+      if (seenRules.has(ruleKey)) continue;
       seenRules.add(ruleKey);
       const candidate: DistilledCandidate = {
         scope: c.scope,
+        ...(register.data?.length ? { register: register.data } : {}),
         kind: item.kind,
         layer: item.layer,
         rule: item.rule,

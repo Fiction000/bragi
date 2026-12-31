@@ -6,6 +6,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { parse, stringify } from 'yaml';
 import { z } from 'zod';
+import { registerField } from './register.ts';
 
 export const SCOPES = ['draft', 'medium', 'global'] as const;
 export const KINDS = ['fact', 'phrasing', 'structure', 'fact-policy', 'tag-policy'] as const;
@@ -70,6 +71,7 @@ export const decisionMetaSchema = z
   .object({
     id: z.string().regex(ID, 'id is D-YYYY-MM-DD-<slug>'),
     scope: z.enum(SCOPES),
+    register: registerField,
     medium: z.string().min(1).nullable().default(null),
     draft: z.string().min(1).nullable().default(null),
     kind: z.enum(KINDS),
@@ -156,6 +158,7 @@ export function serializeDecision(input: DecisionInput): string {
   const meta = decisionMetaSchema.parse(fields);
   const ordered = {
     id: meta.id, scope: meta.scope, medium: meta.medium, draft: meta.draft, kind: meta.kind,
+    register: meta.register,
     ...(meta.layer ? { layer: meta.layer } : {}),
     ...(meta.evidence_status ? { evidence_status: meta.evidence_status } : {}),
     ...(meta.evidence_source ? { evidence_source: meta.evidence_source } : {}),

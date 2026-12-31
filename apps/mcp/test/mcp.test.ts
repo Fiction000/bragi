@@ -12,9 +12,9 @@ const server = path.resolve('src/server.ts');
 const fixtureDrafts = path.resolve('../../packages/core/test/fixtures/drafts');
 const text = (r: any) => r.content[0].text as string;
 
-async function connect(args: string[]) {
+async function connect(args: string[], env?: Record<string, string>) {
   const client = new Client({ name: 'test', version: '0' });
-  await client.connect(new StdioClientTransport({ command: 'node', args: [server, ...args], stderr: 'pipe' }));
+  await client.connect(new StdioClientTransport({ command: 'node', args: [server, ...args], env, stderr: 'pipe' }));
   return client;
 }
 async function snapshot(dir: string): Promise<string[]> {
@@ -258,4 +258,24 @@ test('MCP get_context works without an existing slug (omitted or unknown slug + 
       assert.match(kText, /D-2026-12-19-d1/);
     } finally { await client.close(); }
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('MCP get_context filters rules and examples by register before a draft exists', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'wle-mcp-register-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const ledger = path.join(dir, 'ledger');
+  const common = { scope: 'medium', medium: 'SNS（X @sample_writer）', decided_by: '著者', decided_at: '2026-12-01', source: 'synthetic' } as const;
+  for (const register of ['r1-reflection', 'r3-discovery'] as const) {
+    await createDecision(ledger, { ...common, register, id: 'D-2026-12-01-' + register, status: 'active', kind: 'phrasing', body: 'rule-' + register });
+    await createExample(examplesDirFor(ledger), { ...common, register: [register], before: 'before', after: 'example-' + register });
+  }
+  const config = path.join(dir, 'bragi.config.json');
+  await writeFile(config, JSON.stringify({ mediumAliases: { 'x-personal': ['x', 'X（@sample_writer）'] } }));
+  const client = await connect(['--drafts-root', fixtureDrafts, '--ledger', ledger], { BRAGI_CONFIG: config });
+  try {
+    const response = await client.callTool({ name: 'get_context', arguments: { medium: 'x', register: 'r1-reflection' } });
+    assert.ok(!response.isError, text(response));
+    assert.match(text(response), /rule-r1-reflection[^]*example-r1-reflection/);
+    assert.doesNotMatch(text(response), /r3-discovery/);
+  } finally { await client.close(); }
 });

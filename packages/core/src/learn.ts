@@ -29,6 +29,8 @@ import {
   type KnownJudgment,
 } from './judgments.ts';
 import { createDecision, loadLedger, type KINDS, type Layer, type SCOPES } from './ledger.ts';
+import { sameMedium } from './medium.ts';
+import { registerKey, type RegisterField } from './register.ts';
 import { loadProposals, proposalsDirFor, proposeDecision } from './proposals.ts';
 import { sanitizeSlugFromFilename } from './submit.ts';
 
@@ -68,6 +70,7 @@ export interface LearnCandidateResult {
   decisionId?: string;
   proposalId?: string;
   exampleIds?: string[];
+  register?: RegisterField;
   scope: (typeof SCOPES)[number];
   medium: string | null;
   draft: string | null;
@@ -767,7 +770,8 @@ export function formatLearnSummary(result: LearnResult): string {
   for (const c of result.candidates) {
     const idPart = c.decisionId ?? c.proposalId ?? '-';
     const scopeLabel = c.scope === 'medium' ? `medium:${c.medium}` : c.scope === 'draft' ? `draft:${c.draft}` : 'global';
-    lines.push(`${c.action}\t${idPart}\t${c.layer}\t${scopeLabel}\t${safeVisible(c.rule)}`);
+    const register = c.register?.length ? ` register:${registerKey(c.register)}` : '';
+    lines.push(`${c.action}\t${idPart}\t${c.layer}\t${scopeLabel}${register}\t${safeVisible(c.rule)}`);
   }
   if (result.recurrence.length > 0) {
     lines.push('Recurring rules:');
@@ -796,6 +800,7 @@ async function promptCandidateAction(
 ): Promise<'add' | 'skip' | 'propose' | 'quit'> {
   const scopeDesc = scope === 'medium' ? `medium: ${medium}` : scope === 'draft' ? `draft: ${draft}` : 'global';
   io.stderr.write(`\nCandidate ${index + 1}/${total} [${candidate.layer} · ${candidate.kind} · ${scopeDesc}]\n`);
+  if (candidate.register?.length) io.stderr.write(`Register: ${registerKey(candidate.register)}\n`);
   io.stderr.write(`Rule: ${safeVisible(candidate.rule)}\n`);
   if (candidate.why) io.stderr.write(`Why:  ${safeVisible(candidate.why)}\n`);
   for (const ep of evidencePairs) {
@@ -882,15 +887,15 @@ export async function runLearn(options: LearnOptions, io: LearnIo): Promise<Lear
   const [{ decisions }, { proposals }] = await Promise.all([loadLedger(ledgerDir), loadProposals(proposalsDir)]);
   const fits = (m: { scope: string; medium: string | null; draft: string | null }) =>
     m.scope === 'global' ||
-    (m.scope === 'medium' && effectiveMedium !== null && m.medium === effectiveMedium) ||
+    (m.scope === 'medium' && sameMedium(m.medium, effectiveMedium, settings.mediumAliases)) ||
     (m.scope === 'draft' && m.draft === collected.inferredSlug);
   const known: KnownJudgment[] = [
     ...decisions
       .filter((d) => d.meta.status === 'active' && fits(d.meta))
-      .map((d) => ({ id: d.meta.id, status: 'active', scope: d.meta.scope, medium: d.meta.medium, body: d.body })),
+      .map((d) => ({ id: d.meta.id, status: 'active', scope: d.meta.scope, medium: d.meta.medium, register: d.meta.register, body: d.body })),
     ...proposals
       .filter((p) => p.meta.status === 'pending' && fits(p.meta))
-      .map((p) => ({ id: p.meta.id, status: 'pending', scope: p.meta.scope, medium: p.meta.medium, body: p.body })),
+      .map((p) => ({ id: p.meta.id, status: 'pending', scope: p.meta.scope, medium: p.meta.medium, register: p.meta.register, body: p.body })),
   ];
 
   const isJapanese = allPairs.some((p) => HAS_JAPANESE.test(p.before) || HAS_JAPANESE.test(p.after));
@@ -988,7 +993,7 @@ export async function runLearn(options: LearnOptions, io: LearnIo): Promise<Lear
       results.push({
         action: 'quit',
         scope: resolvedScope,
-        medium: resolvedMedium,
+        medium: resolvedMedium, register: c.register,
         draft: resolvedDraft,
         kind: c.kind,
         layer: c.layer,
@@ -1013,7 +1018,7 @@ export async function runLearn(options: LearnOptions, io: LearnIo): Promise<Lear
       results.push({
         action: 'quit',
         scope: resolvedScope,
-        medium: resolvedMedium,
+        medium: resolvedMedium, register: c.register,
         draft: resolvedDraft,
         kind: c.kind,
         layer: c.layer,
@@ -1029,7 +1034,7 @@ export async function runLearn(options: LearnOptions, io: LearnIo): Promise<Lear
       results.push({
         action: 'skipped',
         scope: resolvedScope,
-        medium: resolvedMedium,
+        medium: resolvedMedium, register: c.register,
         draft: resolvedDraft,
         kind: c.kind,
         layer: c.layer,
@@ -1061,7 +1066,7 @@ export async function runLearn(options: LearnOptions, io: LearnIo): Promise<Lear
               slug,
               proposed_by: 'Bragi',
               scope: resolvedScope,
-              medium: resolvedMedium,
+              medium: resolvedMedium, register: c.register,
               draft: resolvedDraft,
               kind: c.kind,
               layer: c.layer,
@@ -1080,7 +1085,7 @@ export async function runLearn(options: LearnOptions, io: LearnIo): Promise<Lear
         action: 'proposed',
         proposalId: proposal.meta.id,
         scope: proposal.meta.scope,
-        medium: proposal.meta.medium,
+        medium: proposal.meta.medium, register: proposal.meta.register,
         draft: proposal.meta.draft,
         kind: proposal.meta.kind,
         layer: c.layer,
@@ -1100,7 +1105,7 @@ export async function runLearn(options: LearnOptions, io: LearnIo): Promise<Lear
         decision = await createDecision(ledgerDir, {
           id,
           scope: resolvedScope,
-          medium: resolvedMedium,
+          medium: resolvedMedium, register: c.register,
           draft: resolvedDraft,
           kind: c.kind,
           layer: c.layer,
@@ -1124,7 +1129,7 @@ export async function runLearn(options: LearnOptions, io: LearnIo): Promise<Lear
       try {
         const { example } = await createExample(examplesDirFor(ledgerDir), {
           scope: decision.meta.scope,
-          medium: decision.meta.medium,
+          medium: decision.meta.medium, register: decision.meta.register,
           draft: decision.meta.draft,
           decided_by: decision.meta.decided_by,
           decided_at: decision.meta.decided_at,
@@ -1146,7 +1151,7 @@ export async function runLearn(options: LearnOptions, io: LearnIo): Promise<Lear
       decisionId: decision.meta.id,
       ...(exampleIds.length > 0 ? { exampleIds } : {}),
       scope: decision.meta.scope,
-      medium: decision.meta.medium,
+      medium: decision.meta.medium, register: decision.meta.register,
       draft: decision.meta.draft,
       kind: decision.meta.kind,
       layer: c.layer,

@@ -48,7 +48,8 @@ function topLevelHelp(version: string): string {
     '  bragi copy <list|read|snapshot|changes|writeback>  manage UI copy catalogs',
     '',
     'read-only ledger & report commands:',
-    '  bragi context <draft>        print decisions applying to a draft',
+    '  bragi context <draft> [--register <id>]  print rules and examples for a draft',
+    '  bragi context --medium <name> [--register <id>]  get context before drafting',
     '  bragi list                   list drafts and stages',
     '  bragi candidates <draft>     extract candidate decisions from review reports',
     '  bragi recurrence [draft]     count recurring findings per active decision',
@@ -127,14 +128,21 @@ async function legacy() {
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { 'drafts-root': { type: 'string' }, ledger: { type: 'string' }, tasknotes: { type: 'string' }, 'drafts-index': { type: 'string' }, github: { type: 'boolean', default: false }, archived: { type: 'boolean', default: false }, json: { type: 'boolean', default: false }, help: { type: 'boolean', short: 'h' } },
+  options: {
+    medium: { type: 'string' }, register: { type: 'string' },
+    'drafts-root': { type: 'string' }, ledger: { type: 'string' }, tasknotes: { type: 'string' }, 'drafts-index': { type: 'string' },
+    github: { type: 'boolean', default: false }, archived: { type: 'boolean', default: false },
+    json: { type: 'boolean', default: false }, help: { type: 'boolean', short: 'h' },
+  },
 });
 const options = { draftsRoot: values['drafts-root'], ledgerDir: values.ledger, taskNotesDir: values.tasknotes, draftsIndex: values['drafts-index'], github: values.github ? createGhGraphql() : null };
 const [command, arg] = positionals;
 
 try {
-  if (command === 'context' && arg) {
-    const r = await getContextWithMedium(options, arg);
+  if (command === 'context' && (arg || values.medium?.trim())) {
+    const r = await getContextWithMedium(options, arg, {
+      medium: values.medium, register: values.register, allowUnknownDraft: !arg,
+    });
     process.stdout.write(r.text);
     // stderr only: stdout stays the Markdown a machine reads.
     if (r.medium === null) process.stderr.write(`bragi: medium is unknown for ${arg}: add \`medium:\` to article.yaml\n`);
@@ -182,6 +190,7 @@ try {
   } else {
     process.stderr.write(
       'usage: bragi context <draft> | bragi list | bragi candidates <draft> | bragi recurrence [draft] | bragi edit-volume <run-or-folder>  [--drafts-root dir] [--ledger dir] [--tasknotes dir] [--drafts-index file] [--github] [--archived] [--json]\n' +
+      '       bragi context (<draft> | --medium <name>) [--register <id>]\n' +
       '       bragi learn [file|--from-git|--before/--after] | bragi submit <file|-> | bragi connect | bragi doctor | bragi --help\n',
     );
     process.exitCode = command ? 2 : values.help ? 0 : 2;

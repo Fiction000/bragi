@@ -174,3 +174,15 @@ test('parseDistillOutput: audience guard demotes unbacked observed claims to inf
   assert.equal(out.candidates[2].evidence_source, '2026-12 読者アンケート #12');
   assert.equal(out.candidates[2].evidence_date, '2026-12-10');
 });
+
+test('distillation scopes tone edits to a register or example and never widens invalid restrictions', () => {
+  const prompt = buildDistillPrompt({ pairs, known, slug: 'sample', medium: 'x' });
+  for (const word of ['register', '〜だな〜', '〜んだよね', '感情', 'Golden Example', 'r1-reflection', 'r6-official']) assert.ok(prompt.includes(word), word);
+  assert.match(prompt, /global[^。\n]*(?:しない|禁止)/);
+  const base = { scope: 'medium', kind: 'phrasing', rule: '語尾を残す。', evidence: ['E00'] };
+  const out = parseDistillOutput(JSON.stringify({ candidates: [
+    { ...base, register: 'r1-reflection' }, { ...base, register: ['r2-builder', 'r5-essay'] },
+    { ...base, rule: '不正な指定。', register: { scope: 'global' } },
+  ] }), { pairIds: ['E00'], knownIds: [] });
+  assert.deepEqual(out.candidates.map(c => c.register), ['r1-reflection', ['r2-builder', 'r5-essay']]);
+});

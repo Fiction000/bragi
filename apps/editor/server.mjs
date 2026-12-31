@@ -1068,7 +1068,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   if (publicHost && typeof verifyAccess !== 'function') throw new Error('--public-host needs Access settings');
   // distill: undefined -> the chosen agent, read at each finish so a change in Settings applies at once; null -> none.
   const distiller = () => (distill === undefined ? resolveDistill(setup?.env ?? process.env) : distill);
-  const judgmentContext = () => ({ draftsRoot, ledgerDir, proposalsDir: judgmentsProposalsDir(ledgerDir, proposalsDir), activity: activityLog });
+  const judgmentContext = () => ({ draftsRoot, ledgerDir, mediumAliases, proposalsDir: judgmentsProposalsDir(ledgerDir, proposalsDir), activity: activityLog });
   const judgmentsOptions = (agent = draftsRoot && ledgerDir ? distiller() : null) => agent ? { ...judgmentContext(), agent } : null;
   if (webhookUrl) webhookUrl = validateWebhookUrl(webhookUrl);
   const webhookEnabled = Boolean(webhookUrl && typeof webhookSecret === 'string' && webhookSecret.trim());
@@ -1088,10 +1088,12 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   const effectiveConfigEnv = setup?.configFile && !serverEnv.BRAGI_CONFIG
     ? { ...serverEnv, BRAGI_CONFIG: setup.configFile }
     : serverEnv;
+  let mediumAliases;
   let settingsEditorUrl = null;
   let fileOnFinishWebhook = null;
   try {
     const cfg = loadSettings(effectiveConfigEnv);
+    mediumAliases = cfg.mediumAliases;
     settingsEditorUrl = cfg.editorUrl ?? null;
     fileOnFinishWebhook = cfg.webhooks?.onFinish ?? null;
   } catch { /* broken config handled by CLI/desktop startup */ }
@@ -1219,7 +1221,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     readImage: (target, src) => readImageAsset(runDir, target, src),
     saveDraft: (target, state, baseRevision) => saveDraftIfCurrent(runDir, target, state, baseRevision),
     slug: slugOf(runDir),
-    briefFor: target => judgmentBrief(ledgerDir, { draft: slugOf(runDir), medium: target.medium ?? null }).catch(() => ({ count: 0, text: '' })),
+    briefFor: target => judgmentBrief(ledgerDir, { draft: slugOf(runDir), medium: target.medium ?? null, mediumAliases }).catch(() => ({ count: 0, text: '' })),
     examples: () => Boolean(dashboard && ledgerDir),
     frontmatterSchema: () => frontmatterSchema(runDir),
     judgments: judgmentsOptions(),

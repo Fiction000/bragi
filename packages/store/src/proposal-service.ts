@@ -159,6 +159,7 @@ export interface DecisionEvidence { kind: 'proposal' | 'review_finding' | 'user_
 export interface ProposeDecisionV2Input {
   slug: string; proposed_by: string; body: string; kind: string; source: string; scope: 'draft' | 'medium' | 'global';
   layer?: 'voice' | 'style' | 'audience'; evidence_status?: 'observed' | 'inferred'; evidence_source?: string; evidence_date?: string;
+  register?: string | string[] | null;
   doc_id?: string; draft?: string; medium?: string; check?: { type: 'none' | 'regex'; pattern?: string; message?: string }; evidence?: DecisionEvidence[];
 }
 /** What @wle/core's proposeDecisionFor() takes and returns, as far as this service uses it. */

@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { normalizeMediumKey, readArticleYaml, sameMedium, scanDrafts } from '../src/index.ts';
+import { loadSettings, normalizeMediumKey, readArticleYaml, sameMedium, scanDrafts } from '../src/index.ts';
 
 const run = promisify(execFile);
 
@@ -168,4 +168,44 @@ test('medium normalization: SNS/X wrapper, fullwidth parens, spacing, and case m
   assert.equal(sameMedium('Zenn', null), false);
   assert.equal(sameMedium(null, null), false);
   assert.equal(sameMedium('   ', '   '), false);
+});
+
+test('configured medium aliases normalize both sides and keep unlisted accounts separate', async t => {
+  const { dir } = await root({});
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'bragi.config.json');
+  const groups = {
+    'x-personal': ['x', 'Ｘ（＠sample_writer）'],
+    'x-team': ['Team Journal', 'SNS(X @sample_team)'],
+    'daily-column': ['Daily Column', 'Daily Column（別冊）'],
+    journal: ['週末の記録'], articles: ['Articles'], updates: ['Updates'], 'example-site': ['example.com'],
+    'social-work': ['Social（@sample_writer）'],
+  };
+  await writeFile(file, JSON.stringify({ mediumAliases: groups }));
+  const { mediumAliases, warnings } = loadSettings({ BRAGI_CONFIG: file });
+  assert.deepEqual(warnings, []);
+  for (const [key, names] of Object.entries(groups)) {
+    for (const name of [key, ...names]) assert.equal(normalizeMediumKey(name, mediumAliases), key, name);
+  }
+  assert.equal(sameMedium('x', 'SNS（X @sample_writer）', mediumAliases), true);
+  assert.equal(sameMedium('x', 'X（@sample_team）', mediumAliases), false);
+  assert.equal(sameMedium('x', 'Social（@sample_writer）', mediumAliases), false);
+  assert.equal(sameMedium('Daily Column（付録）', 'daily-column', mediumAliases), false);
+  assert.equal(sameMedium('x', 'SNS（X @sample_writer）'), false, 'loading a config must not affect other workspaces');
+});
+
+test('invalid or ambiguous aliases do not merge channels or disclose private names in warnings', async t => {
+  const { dir } = await root({});
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'bragi.config.json');
+  for (const mediumAliases of [
+    { a: ['X（@private_writer）'], b: ['SNS(X @private_writer)'] },
+    { a: ['b'], b: ['c'] }, { a: ['  '] }, { a: 'not-a-list' },
+  ]) {
+    await writeFile(file, JSON.stringify({ mediumAliases }));
+    const settings = loadSettings({ BRAGI_CONFIG: file });
+    assert.match(settings.warnings.join(' '), /mediumAliases.*invalid or conflicting/);
+    assert.doesNotMatch(settings.warnings.join(' '), /private_writer/);
+    assert.equal(sameMedium('a', 'b', settings.mediumAliases), false);
+  }
 });

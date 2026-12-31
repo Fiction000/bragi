@@ -4,6 +4,8 @@ import path from 'node:path';
 import { loadLedger } from './ledger.ts';
 import { examplesDirFor, loadExamples } from './examples.ts';
 import { defaultDraftsRoot, defaultLedgerDir, defaultTaskNotesDir, loadSettings, today } from './config.ts';
+import type { MediumAliases } from './medium.ts';
+import { registerSchema } from './register.ts';
 import { renderContext } from './context.ts';
 import { scanDrafts, type ReviewResultSummary } from './scan.ts';
 import { listReportFiles, readReports } from './reports.ts';
@@ -32,6 +34,7 @@ export type ServiceOptions = {
   unopened?: () => Promise<UnopenedDoc[]>;
   /** Reviews recorded in the sidecar store, by article slug: they count in the stage and in recurrence like reports. */
   reviewResults?: ReadonlyMap<string, readonly ReviewResultSummary[]>;
+  mediumAliases?: MediumAliases;
   /** Override hygiene settings (defaults to loadSettings().hygiene). */
   hygiene?: HygieneSettings;
   /** Override current time for deterministic tests. */
@@ -110,6 +113,7 @@ async function find(o: ServiceOptions, slug: string): Promise<Draft> {
 export const getDraft = (o: ServiceOptions, slug: string) => find(o, slug);
 
 export type GetContextOptions = {
+  register?: string;
   /** Optional medium/channel name used when slug is omitted or does not match an existing draft yet. */
   medium?: string | null;
   /** When true, an omitted or unknown slug returns global + medium rules instead of throwing UnknownDraft. */
@@ -145,10 +149,16 @@ export async function getContextWithMedium(
   if (cleanSlug === null && !extra.allowUnknownDraft) {
     throw new UnknownDraft('', []);
   }
+  const register = registerSchema.optional().parse(extra.register);
   const requestedMedium = typeof extra.medium === 'string' && extra.medium.trim() ? extra.medium.trim() : null;
 
   let configuredVault: string | null = null;
-  try { configuredVault = loadSettings().vault; } catch { /* handled when reading defaultLedgerDir / draftsRoot */ }
+  let mediumAliases = o.mediumAliases;
+  try {
+    const settings = loadSettings();
+    configuredVault = settings.vault;
+    mediumAliases ??= settings.mediumAliases;
+  } catch { /* handled when reading defaultLedgerDir / draftsRoot */ }
 
   // If the configured vault itself is gone (moved/deleted/unmounted), surface that error rather than returning empty pre-draft rules.
   if (!o.draftsRoot) {
@@ -191,7 +201,7 @@ export async function getContextWithMedium(
   const ledgerDir = o.ledgerDir ?? defaultLedgerDir();
   const { decisions, problems } = await loadLedger(ledgerDir);
   const { examples, warnings } = await loadExamples(examplesDirFor(ledgerDir));
-  let text = renderContext(decisions, { draft: targetDraft, medium: targetMedium, preDraft }, examples);
+  let text = renderContext(decisions, { draft: targetDraft, medium: targetMedium, mediumAliases, register, preDraft }, examples);
   if (problems.length > 0) text = `${text}\n> 読み込めなかったルールのファイル ${problems.length}件\n${problems.map((p) => `> - ${p.file}：${p.message}\n`).join('')}`;
   if (warnings.length > 0) text = `${text}\n> 読み込めなかった修正例のファイル ${warnings.length}件\n${warnings.map((p) => `> - ${p.file}：${p.message}\n`).join('')}`;
   return { medium: targetMedium, text };

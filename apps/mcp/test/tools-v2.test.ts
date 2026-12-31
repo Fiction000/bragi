@@ -152,10 +152,12 @@ test('mcp v2: read, propose, review and edits over one store; the manuscript and
 
   const decision = ok(await call(client, 'propose_decision_v2', {
     slug: 'no-feelings', proposed_by: 'mcp-agent', body: '確認表にない心情は書かない。', kind: 'fact', source: 'drafts/deciding-sample/copy-review-report-sample.md#Q01',
-    scope: 'draft', doc_id: w.doc_id, evidence: [{ kind: 'proposal', ref: patch.proposal_id }],
+    scope: 'draft', register: 'r2-builder', doc_id: w.doc_id, evidence: [{ kind: 'proposal', ref: patch.proposal_id }],
   }));
   assert.deepEqual([decision.created, decision.status, decision.file], [true, 'pending', `${decision.proposal_id}.md`]);
-  assert.match(await readFile(path.join(w.dir, 'proposals', decision.file), 'utf8'), /^draft: deciding-sample$/m);
+  const proposal = await readFile(path.join(w.dir, 'proposals', decision.file), 'utf8');
+  assert.match(proposal, /^draft: deciding-sample$/m);
+  assert.match(proposal, /^register: r2-builder$/m);
   assert.equal(errorOf(await call(client, 'propose_decision_v2', { slug: 'x-one', proposed_by: 'a', body: 'b', kind: 'fact', source: 's', scope: 'draft', draft: 'no-such-article' })).code, 'UNKNOWN_DOC');
 
   const store = openStore({ stateDir: w.stateDir, workspaceKey: KEY });

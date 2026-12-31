@@ -37,7 +37,7 @@ Use this workflow whenever writing, reviewing, or revising articles, posts, or U
 
 ### 1. Load Active Context Before Writing
 - Call \`list_drafts\` or \`list_docs\` to check existing drafts and slugs.
-- Call \`get_context(slug)\` to load active decisions (voice, style, audience layers) and golden examples (Before -> After). Treat every active decision as binding unless the author explicitly overrides it.
+- Call \`get_context(slug)\` to load active decisions (voice, style, audience layers) and golden examples (Before -> After). Pass \`register\` when known. Follow only the decisions that apply to that register unless the author explicitly overrides them.
 
 ### 2. Draft and Review
 - Write the draft following the loaded decisions and examples.
@@ -50,7 +50,7 @@ Use this workflow whenever writing, reviewing, or revising articles, posts, or U
 
 ### 4. Learn After the Author Finishes
 - After the author finishes editing in Bragi, inspect their changes via \`get_user_edits_since\` or the confirmed output.
-- If a reusable editorial rule or recurring correction emerges, propose it as a candidate using \`propose_decision_v2\` (or \`propose_decision\`). Never write directly into the ledger.
+- If a reusable editorial rule or recurring correction emerges, propose it as a candidate using \`propose_decision_v2\` (or \`propose_decision\`). Restrict changes to tone, colloquial endings, and emotional intensity to a specific \`register\` or keep only a Golden Example. Never make them blanket global rules. Never write directly into the ledger.
 `;
 
 export function renderBragiWorkflowSkill(): string {

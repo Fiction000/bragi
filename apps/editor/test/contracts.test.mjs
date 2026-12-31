@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import Ajv2020 from 'ajv/dist/2020.js';
-import { KINDS, LAYERS, parseDistillOutput, STRUCTURAL_OVERCOMPLETION_KINDS } from '@wle/core';
+import { KINDS, LAYERS, REGISTERS, parseDistillOutput, STRUCTURAL_OVERCOMPLETION_KINDS } from '@wle/core';
 import editSingle from '@wle/core/contracts/edit-single.schema.json' with { type: 'json' };
 import editMulti from '@wle/core/contracts/edit-multi.schema.json' with { type: 'json' };
 import editImage from '@wle/core/contracts/edit-image.schema.json' with { type: 'json' };
@@ -55,8 +55,8 @@ const CONTRACTS = {
   },
   distill: {
     schema: distill,
-    good: { candidates: [{ scope: 'global', kind: 'phrasing', layer: 'voice', rule: '寄り道の説明は一文で済ませる。', why: '書き手が寄り道の説明を短くしていた。', evidence: ['E00'], evidence_status: null, evidence_source: null, evidence_date: null }], recurrence: [{ id: 'D-2026-12-01-x', evidence: ['E00'] }] },
-    bad: { candidates: [{ scope: 'draft', kind: 'phrasing', layer: 'voice', rule: 'r', why: 'w', evidence: ['E00'], evidence_status: null, evidence_source: null, evidence_date: null }], recurrence: [] },
+    good: { candidates: [{ scope: 'global', register: null, kind: 'phrasing', layer: 'voice', rule: '寄り道の説明は一文で済ませる。', why: '書き手が寄り道の説明を短くしていた。', evidence: ['E00'], evidence_status: null, evidence_source: null, evidence_date: null }], recurrence: [{ id: 'D-2026-12-01-x', evidence: ['E00'] }] },
+    bad: { candidates: [{ scope: 'draft', register: null, kind: 'phrasing', layer: 'voice', rule: 'r', why: 'w', evidence: ['E00'], evidence_status: null, evidence_source: null, evidence_date: null }], recurrence: [] },
     parse: value => {
       const out = parseDistillOutput(JSON.stringify(value), { pairIds: ['E00'], knownIds: ['D-2026-12-01-x'] });
       return out.candidates.length === value.candidates.length && out.recurrence.length === value.recurrence.length;
@@ -104,6 +104,14 @@ test('the parsers stay stricter than the schema where the schema cannot say it: 
 });
 
 test('the distillation contract names the same kinds and layers as the ledger', () => {
+  const validate = ajv.compile(distill);
+  for (const register of [...REGISTERS, [...REGISTERS], null, 'unknown', ['unknown']]) {
+    const sample = structuredClone(CONTRACTS.distill.good);
+    sample.candidates[0].register = register;
+    const valid = !register?.includes('unknown');
+    assert.equal(validate(sample), valid);
+    assert.equal(CONTRACTS.distill.parse(sample), valid);
+  }
   assert.deepEqual(distill.properties.candidates.items.properties.kind.enum, [...KINDS]);
   assert.deepEqual(distill.properties.candidates.items.properties.layer.enum, [...LAYERS]);
 });

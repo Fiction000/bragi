@@ -25,6 +25,7 @@ for (const lang of ['ja', 'en']) {
   test(`agent instructions prompt (${lang}) names only real MCP tools and leaks no paths or secrets`, () => {
     const prompt = buildAgentInstructionsPrompt(lang);
     assert.ok(prompt.length > 100);
+    assert.match(prompt, /register[^]*Golden Example[^]*global/);
 
     // Every registered MCP tool is documented.
     for (const tool of registeredTools) {

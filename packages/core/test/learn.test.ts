@@ -366,6 +366,7 @@ test('bragi learn TTY interactive flow ([a]dd / [s]kip / [p]ropose / [q]uit) wri
         scope: 'medium',
         kind: 'phrasing',
         layer: 'voice',
+        register: 'r2-builder',
         rule: 'Replace promotional adjectives with the specific mechanism and measured numbers.',
         why: 'Replaced hype words with concrete concurrency behavior and p95 latency figures.',
         evidence: ['E00'],
@@ -388,6 +389,7 @@ test('bragi learn TTY interactive flow ([a]dd / [s]kip / [p]ropose / [q]uit) wri
         scope: 'medium',
         kind: 'structure',
         layer: 'style',
+        register: ['r2-builder', 'r4-practitioner'],
         rule: 'Close technical notes with an operational constraint rather than a generic summary.',
         why: 'Replaced filler conclusion with the NFS locking caveat.',
         evidence: ['E02'],
@@ -432,18 +434,21 @@ test('bragi learn TTY interactive flow ([a]dd / [s]kip / [p]ropose / [q]uit) wri
   assert.equal(ledger.decisions[0].meta.scope, 'medium');
   assert.equal(ledger.decisions[0].meta.medium, 'blog');
   assert.equal(ledger.decisions[0].meta.decided_by, 'Sam');
+  assert.equal(ledger.decisions[0].meta.register, 'r2-builder');
   assert.equal(ledger.decisions[0].body, 'Replace promotional adjectives with the specific mechanism and measured numbers.');
 
   const examples = await loadExamples(examplesDirFor(ledgerDir));
   assert.equal(examples.warnings.length, 0);
   assert.equal(examples.examples.length, 1);
   assert.equal(examples.examples[0].meta.linked_decision, ledger.decisions[0].meta.id);
+  assert.equal(examples.examples[0].meta.register, 'r2-builder');
   assert.match(examples.examples[0].before, /game-changer/);
   assert.match(examples.examples[0].after, /42 ms to 6 ms/);
 
   const proposals = await loadProposals(proposalsDir);
   assert.equal(proposals.problems.length, 0);
   assert.equal(proposals.proposals.length, 1);
+  assert.deepEqual(proposals.proposals[0].meta.register, ['r2-builder', 'r4-practitioner']);
   assert.match(proposals.proposals[0].body, /operational constraint/);
 
   // Verify MCP `get_context` returns the blog rule + Golden Example for medium='blog', and excludes it for medium='x'!

@@ -14,6 +14,7 @@ import {
   AUDIENCE_EVIDENCE_STATUSES, DATE, KINDS, LAYERS, SCOPES, VAULT_KEYS, checkSchema, createDecision, decisionMetaSchema,
   isValidObservedAudienceEvidence, summarizeError, vaultMetaSchema, type AudienceEvidenceStatus, type Decision, type Layer,
 } from './ledger.ts';
+import { registerField, registerKey, type RegisterField } from './register.ts';
 import { defaultLedgerDir, loadSettings } from './config.ts';
 
 /** The proposals folder that goes with a ledger folder: its sibling named by the `proposals` setting (default `proposals`), never inside the ledger. */
@@ -26,6 +27,7 @@ const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/;
 
 const common = {
   scope: z.enum(SCOPES),
+  register: registerField,
   medium: z.string().min(1).nullable().default(null),
   draft: z.string().min(1).nullable().default(null),
   kind: z.enum(KINDS),
@@ -64,6 +66,7 @@ export type ProposalInput = {
   slug: string;
   proposed_by: string;
   scope?: (typeof SCOPES)[number];
+  register?: z.input<typeof registerField>;
   medium?: string | null;
   draft?: string | null;
   kind: (typeof KINDS)[number];
@@ -80,12 +83,12 @@ const decisionSlug = (id: string) => id.replace(PREFIX, '');
 
 /** The decision this proposal would become, as the ledger's schema sees it. */
 function toDecisionMeta(
-  p: Pick<ProposalMeta, 'id' | 'scope' | 'medium' | 'draft' | 'kind' | 'layer' | 'evidence_status' | 'evidence_source' | 'evidence_date' | 'source' | 'check'>,
+  p: Pick<ProposalMeta, 'id' | 'scope' | 'medium' | 'draft' | 'register' | 'kind' | 'layer' | 'evidence_status' | 'evidence_source' | 'evidence_date' | 'source' | 'check'>,
   decidedBy: string,
   at: string,
 ) {
   return {
-    id: `D-${at}-${decisionSlug(p.id)}`, scope: p.scope, medium: p.medium, draft: p.draft, kind: p.kind,
+    id: `D-${at}-${decisionSlug(p.id)}`, scope: p.scope, medium: p.medium, register: p.register, draft: p.draft, kind: p.kind,
     ...(p.layer !== undefined ? { layer: p.layer } : {}),
     ...(p.evidence_status !== undefined ? { evidence_status: p.evidence_status } : {}),
     ...(p.evidence_source !== undefined ? { evidence_source: p.evidence_source } : {}),
@@ -101,7 +104,7 @@ function serialize(meta: ProposalMeta, body: string): string {
   const m = proposalMetaSchema.parse(meta);
   const ordered = {
     id: m.id, proposed_by: m.proposed_by, proposed_at: m.proposed_at, status: m.status,
-    scope: m.scope, medium: m.medium, draft: m.draft, kind: m.kind,
+    scope: m.scope, medium: m.medium, register: m.register, draft: m.draft, kind: m.kind,
     ...(m.layer ? { layer: m.layer } : {}),
     ...(m.evidence_status ? { evidence_status: m.evidence_status } : {}),
     ...(m.evidence_source ? { evidence_source: m.evidence_source } : {}),
@@ -154,8 +157,8 @@ export async function loadProposals(dir: string): Promise<ProposalRead> {
 }
 
 /** Two proposals are the same when scope, target, kind and the wording (width, case-folded spaces ignored) agree. */
-export function dedupeKey(p: { scope: string; medium: string | null; draft: string | null; kind: string; body: string }): string {
-  return JSON.stringify([p.scope, p.medium, p.draft, p.kind, p.body.normalize('NFKC').replace(/\s+/g, ' ').trim()]);
+export function dedupeKey(p: { scope: string; register?: RegisterField; medium: string | null; draft: string | null; kind: string; body: string }): string {
+  return JSON.stringify([p.scope, p.medium, p.draft, registerKey(p.register), p.kind, p.body.normalize('NFKC').replace(/\s+/g, ' ').trim()]);
 }
 
 const sameDir = (a: string, b: string) => path.resolve(a) === path.resolve(b);
@@ -178,7 +181,7 @@ export async function proposeDecision(proposalsDir: string, ledgerDir: string, i
   const slug = z.string().regex(/^[a-z0-9][a-z0-9-]{0,80}$/, 'slug is lower-case letters, digits and hyphens').parse(input.slug);
   const meta = proposalMetaSchema.parse({
     id: `P-${date}-${slug}`, proposed_by: input.proposed_by, proposed_at: date, status: 'pending',
-    scope: input.scope ?? 'draft', medium: input.medium ?? null, draft: input.draft ?? null, kind: input.kind,
+    scope: input.scope ?? 'draft', register: input.register, medium: input.medium ?? null, draft: input.draft ?? null, kind: input.kind,
     ...(input.layer !== undefined ? { layer: input.layer } : {}),
     ...(input.evidence_status !== undefined ? { evidence_status: input.evidence_status } : {}),
     ...(input.evidence_source !== undefined ? { evidence_source: input.evidence_source } : {}),

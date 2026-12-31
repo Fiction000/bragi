@@ -18,6 +18,7 @@
 import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { buildMediumAliases, type MediumAliases } from './medium.ts';
 import { parseHygieneSettings, type HygieneSettings } from './lifecycle.ts';
 
 function nativeRealpath(p: string): string {
@@ -175,6 +176,7 @@ const fileSchema = z
     // The desktop app's recently opened places. Only the editor reads it, entry by entry, so a damaged one cannot make this file unreadable.
     recentWorkspaces: z.unknown(),
     writingChannels: z.unknown(),
+    mediumAliases: z.unknown(),
     // Base URL of the Bragi editor used when returning clickable links (e.g. http://127.0.0.1:4327 or https://editor.example.com).
     editorUrl: z.string().min(1),
     // Draft hygiene settings (parsed permissively so invalid values warn and fall back to defaults instead of blocking startup).
@@ -313,6 +315,8 @@ export type Settings = {
   copySources: CopySourceConfig[];
   /** Base URL of the Bragi editor when configured via BRAGI_EDITOR_URL or editorUrl; null otherwise. */
   editorUrl: string | null;
+  /** Normalized medium names scoped to this configuration. */
+  mediumAliases?: MediumAliases;
   /** Draft hygiene settings (auto-archive done drafts and inactive draft nudges). */
   hygiene: HygieneSettings;
   /** Generic webhook settings (server-only; never exposed over HTTP API). */
@@ -561,6 +565,12 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
       ...(src.github !== undefined ? { github: { ...src.github } } : {}),
     });
   }
+  let mediumAliases: MediumAliases | undefined;
+  if (file.mediumAliases !== undefined) {
+    const groups = z.record(z.string(), z.array(z.string())).safeParse(file.mediumAliases);
+    if (groups.success) mediumAliases = buildMediumAliases(groups.data) ?? undefined;
+    if (!mediumAliases) warnings.push('setting "mediumAliases" has invalid or conflicting names and is ignored');
+  }
   const { hygiene, warnings: hygieneWarnings } = parseHygieneSettings(file.hygiene);
   const { webhooks, warnings: webhookWarnings } = parseWebhooksSettings(file.webhooks);
   return {
@@ -583,6 +593,7 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     git: file.git ?? null,
     copySources,
     editorUrl,
+    ...(mediumAliases ? { mediumAliases } : {}),
     hygiene,
     webhooks,
     warnings: [...warnings, ...hygieneWarnings, ...webhookWarnings],

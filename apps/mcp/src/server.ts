@@ -16,7 +16,7 @@ import { parseArgs } from 'node:util';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { AUDIENCE_EVIDENCE_STATUSES, createGhGraphql, getCandidates, getContext, getDraft, getRecurrence, listDrafts, proposeDecisionFor, KINDS, LAYERS, SCOPES, summarizeError, loadSettings, readPackageVersion, type ServiceOptions } from '@wle/core';
+import { registerField, registerSchema, AUDIENCE_EVIDENCE_STATUSES, createGhGraphql, getCandidates, getContext, getDraft, getRecurrence, listDrafts, proposeDecisionFor, KINDS, LAYERS, SCOPES, summarizeError, loadSettings, readPackageVersion, type ServiceOptions } from '@wle/core';
 import { createMcpHttpServer, DEFAULT_MCP_PORT } from './http.ts';
 import { createStoreAccess, unopenedFromIndex } from './store-access.ts';
 import { defaultTokenPath, ensureMcpToken, readMcpToken, rotateMcpToken } from './token.ts';
@@ -52,9 +52,10 @@ export function registerLegacyTools(server: McpServer, options: ServiceOptions):
     description: 'The active decisions that apply to an article (global + its medium + this article), organized into Voice, Style, and Audience layers (with explicit observed vs inferred provenance for Audience rules) as Markdown to paste into a brief, followed by the writer\'s golden examples (concrete Before → After edits they kept) when any apply. Omit `slug` (or pass a planned slug before `submit_draft`) to fetch global and optional `medium` rules before creating a draft. Retired decisions and examples are never included. Read-only.',
     inputSchema: {
       slug: z.string().optional().describe('article slug, e.g. my-article-20261113; optional before submit_draft'),
+      register: registerSchema.optional().describe('Include unrestricted and matching rules and examples. Matching examples come first.'),
       medium: z.string().optional().describe('optional medium / channel name (e.g. Zenn, blog, newsletter) used when slug is omitted or not yet submitted'),
     }, annotations: readOnly,
-  }, async ({ slug, medium }) => { try { return text(await getContext(options, slug, { medium, allowUnknownDraft: true })); } catch (e) { return failure(e); } });
+  }, async ({ slug, medium, register }) => { try { return text(await getContext(options, slug, { medium, register, allowUnknownDraft: true })); } catch (e) { return failure(e); } });
 
   server.registerTool('get_candidates', {
     description: 'The questions (Q01…) in one article\'s copy-review reports as candidate decisions: each is in-ledger (a decision already cites it), answered (the report carries an answer) or open, with its basis, options, recommendation and what a ledger entry would start from. Nothing is written to the ledger. Read-only.',
@@ -80,6 +81,7 @@ export function registerLegacyTools(server: McpServer, options: ServiceOptions):
       source: z.string().min(1).describe('where it came from, e.g. drafts/<slug>/copy-review-report-x.md#Q02'),
       scope: z.enum(SCOPES).default('draft'),
       draft: z.string().optional().describe('article slug; required for scope=draft'),
+      register: registerField,
       medium: z.string().optional().describe('medium name; required for scope=medium'),
       check: z.object({ type: z.enum(['none', 'regex']), pattern: z.string().optional(), message: z.string().optional() }).optional().describe('machine check, only when a regex can really test it'),
     },

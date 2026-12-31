@@ -8,7 +8,8 @@ import path from 'node:path';
 import { parse, stringify } from 'yaml';
 import { z } from 'zod';
 import { DATE, ID as DECISION_ID, SCOPES, VAULT_KEYS, summarizeError, vaultMetaSchema } from './ledger.ts';
-import { sameMedium } from './medium.ts';
+import { appliesToRegister, registerField, registerKey, type RegisterField } from './register.ts';
+import { sameMedium, type MediumAliases } from './medium.ts';
 
 export const EXAMPLE_ID = /^E-\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]{0,80}$/;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,80}$/;
@@ -19,6 +20,7 @@ export const exampleMetaSchema = z
   .object({
     id: z.string().regex(EXAMPLE_ID, 'id is E-YYYY-MM-DD-<slug>'),
     scope: z.enum(SCOPES),
+    register: registerField,
     medium: z.string().min(1).nullable().default(null),
     draft: z.string().min(1).nullable().default(null),
     status: z.enum(['active', 'retired']),
@@ -119,7 +121,7 @@ export function serializeExample(input: ExampleInput): string {
   const pair = pairSchema.parse({ before, after, why });
   const ordered = {
     id: m.id, scope: m.scope, medium: m.medium, draft: m.draft, status: m.status, decided_by: m.decided_by, decided_at: m.decided_at,
-    source: m.source, source_title: m.source_title, linked_decision: m.linked_decision, ...(m.retired_at ? { retired_at: m.retired_at } : {}),
+    register: m.register, source: m.source, source_title: m.source_title, linked_decision: m.linked_decision, ...(m.retired_at ? { retired_at: m.retired_at } : {}),
   };
   return `---\n${stringify(ordered, { lineWidth: 0 }).trimEnd()}\n---\n\n${serializeBody(pair)}`;
 }
@@ -151,8 +153,8 @@ const newestFirst = (a: Example, b: Example) => b.meta.decided_at.localeCompare(
 
 const norm = (s: string) => s.normalize('NFKC').replace(/\s+/g, ' ').trim();
 /** Two examples are the same when scope, target and both texts (width and spacing ignored) agree. */
-export const exampleKey = (e: { scope: string; medium?: string | null; draft?: string | null; before: string; after: string }) =>
-  JSON.stringify([e.scope, e.medium ?? null, e.draft ?? null, norm(e.before), norm(e.after)]);
+export const exampleKey = (e: { scope: string; register?: RegisterField; medium?: string | null; draft?: string | null; before: string; after: string }) =>
+  JSON.stringify([e.scope, e.medium ?? null, e.draft ?? null, norm(e.before), norm(e.after), ...(e.register?.length ? [registerKey(e.register)] : [])]);
 
 /** What a new example needs: everything but its id and status. `slug` names the file; by default it comes from the texts. */
 export type NewExample = Omit<ExampleInput, 'id' | 'status' | 'retired_at'> & { slug?: string };
@@ -245,12 +247,19 @@ export async function restoreExample(dir: string, id: string): Promise<Example> 
   return replaceFrontmatter(file, raw, (fm) => fm.replace(RETIRED_LINE, 'status: active').replace(RETIRED_AT_LINE, ''));
 }
 
-/** The active examples that apply to one article, each list newest first. A draft with no known medium gets no medium examples. */
-export function examplesFor(examples: Example[], target: { draft: string | null; medium: string | null }): { draft: Example[]; medium: Example[]; global: Example[] } {
-  const active = examples.filter((e) => e.meta.status === 'active').sort(newestFirst);
+// Once non-matches have been removed, any remaining restriction is an exact match.
+export function registerPriority(a: Example, b: Example, requested?: string): number {
+  if (!requested) return 0;
+  return Number(Boolean(b.meta.register?.length)) - Number(Boolean(a.meta.register?.length));
+}
+
+/** The active examples that apply to one article, matching registers first, then newest first. A draft with no known medium gets no medium examples. */
+export function examplesFor(examples: Example[], target: { draft: string | null; medium: string | null; mediumAliases?: MediumAliases; register?: string }): { draft: Example[]; medium: Example[]; global: Example[] } {
+  const active = examples.filter((e) => e.meta.status === 'active' && appliesToRegister(e.meta.register, target.register))
+    .sort((a, b) => registerPriority(a, b, target.register) || newestFirst(a, b));
   return {
     draft: target.draft ? active.filter((e) => e.meta.scope === 'draft' && e.meta.draft === target.draft) : [],
-    medium: active.filter((e) => e.meta.scope === 'medium' && sameMedium(e.meta.medium, target.medium)),
+    medium: active.filter((e) => e.meta.scope === 'medium' && sameMedium(e.meta.medium, target.medium, target.mediumAliases)),
     global: active.filter((e) => e.meta.scope === 'global'),
   };
 }

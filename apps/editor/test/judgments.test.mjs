@@ -9,6 +9,7 @@ import path from 'node:path';
 import { createDecision, getContext, proposeDecision } from '@wle/core';
 import { createEditorServer } from '../server.mjs';
 import { collectReviewFeedback, writeReviewSession } from '../review.mjs';
+import { judgmentBrief } from '../brief.mjs';
 import { startDistill } from '../judgments.mjs';
 import { claudeArgs, claudeCliAgent, forWindowsShell, refuseOnWindowsShell } from '../providers/adapters/claude-cli.mjs';
 import { resolveDistill } from '../providers/registry.mjs';
@@ -444,5 +445,28 @@ test('a review proposal the writer edited before taking it: feedback, distillati
     // The golden example keeps what the writer put in the text, never the agent's wording they replaced.
     const ad = await (await t.api('/api/proposals/adopt', { method: 'POST', body: JSON.stringify({ id: j.candidates[0].proposalId }) })).json();
     assert.deepEqual(ad.examples.map(e => [e.before, e.after]), [['夕方に帰った。', '夕方には家に帰った。']]);
+  } finally { await t.close(); }
+});
+
+test('finish preserves register through pending proposal, adoption and linked example', async () => {
+  const register = 'r5-essay';
+  const t = await setup({ distill: async () => JSON.stringify({ candidates: [{ ...answer.candidates[0], register }] }) });
+  try {
+    assert.equal((await t.finish()).status, 200);
+    const result = await until(async () => {
+      const body = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json();
+      return body.status === 'done' && body;
+    });
+    const [candidate] = result.candidates;
+    assert.equal(candidate.register, register);
+    const ad = await t.api('/api/proposals/adopt', { method: 'POST', body: JSON.stringify({ id: candidate.proposalId }) });
+    assert.equal(ad.status, 200);
+    const { decision, examples } = await ad.json();
+    assert.equal(decision.meta.register, register);
+    assert.equal(examples[0].register, register);
+    const brief = await judgmentBrief(t.led, { draft: 'editing-sample', medium: 'エッセイ' });
+    assert.equal(brief.text.match(/only for register: r5-essay/g)?.length, 2);
+    const other = await getContext({ draftsRoot: t.drafts, ledgerDir: t.led, taskNotesDir: null }, 'editing-sample', { register: 'r6-official' });
+    assert.ok(!other.includes(decision.meta.id) && !other.includes(examples[0].id));
   } finally { await t.close(); }
 });

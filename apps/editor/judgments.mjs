@@ -10,7 +10,7 @@ import { collectReviewFeedback } from './review.mjs';
 import { storedTitle, withArticleTitle } from './src/provenance.mjs';
 import { ProviderError, failureFields, isErrorKind } from './providers/errors.mjs';
 import { asRuns, runToEnd } from './providers/runs.mjs';
-import { buildDistillPrompt, createExample, editPairs, examplesDirFor, loadLedger, loadProposals, parseDistillOutput, proposeDecision, proposalsDirFor, today } from '@wle/core';
+import { buildDistillPrompt, createExample, editPairs, examplesDirFor, loadLedger, loadProposals, parseDistillOutput, proposeDecision, proposalsDirFor, sameMedium, today } from '@wle/core';
 
 const FILE = 'judgments.json';
 const running = new Map();
@@ -44,17 +44,17 @@ async function writeJson(file, value) {
 }
 
 /** Judgments that already apply here: active ledger decisions and pending proposals, global or for this medium or draft. */
-async function knownFor(ledgerDir, proposalsDir, medium, draft) {
-  const fits = m => m.scope === 'global' || (m.scope === 'medium' && m.medium === medium) || (m.scope === 'draft' && m.draft === draft);
+async function knownFor(ledgerDir, proposalsDir, medium, draft, mediumAliases) {
+  const fits = m => m.scope === 'global' || (m.scope === 'medium' && sameMedium(m.medium, medium, mediumAliases)) || (m.scope === 'draft' && m.draft === draft);
   const { decisions } = await loadLedger(ledgerDir);
   const { proposals } = await loadProposals(proposalsDir);
   return [
-    ...decisions.filter(d => d.meta.status === 'active' && fits(d.meta)).map(d => ({ id: d.meta.id, status: 'active', scope: d.meta.scope, medium: d.meta.medium, body: d.body })),
-    ...proposals.filter(p => p.meta.status === 'pending' && fits(p.meta)).map(p => ({ id: p.meta.id, status: 'pending', scope: p.meta.scope, medium: p.meta.medium, body: p.body })),
+    ...decisions.filter(d => d.meta.status === 'active' && fits(d.meta)).map(d => ({ id: d.meta.id, status: 'active', scope: d.meta.scope, medium: d.meta.medium, register: d.meta.register, body: d.body })),
+    ...proposals.filter(p => p.meta.status === 'pending' && fits(p.meta)).map(p => ({ id: p.meta.id, status: 'pending', scope: p.meta.scope, medium: p.meta.medium, register: p.meta.register, body: p.body })),
   ];
 }
 
-async function distill({ file, runDir, draftsRoot, target, draft, ledgerDir, proposalsDir, agent, activity = null, sourceMarkdown, finalMarkdown, notes }) {
+async function distill({ file, runDir, draftsRoot, target, draft, ledgerDir, proposalsDir, mediumAliases, agent, activity = null, sourceMarkdown, finalMarkdown, notes }) {
   const startedAt = new Date().toISOString();
   const done = async (pairs, candidates, recurrence, reviews = []) => {
     // `reviews` is only written when the writer decided on review proposals, so a result without them reads exactly as before.
@@ -70,7 +70,7 @@ async function distill({ file, runDir, draftsRoot, target, draft, ledgerDir, pro
     // their own edit when they changed the proposal before taking it. What the agent offered is kept beside it whenever it is not the text.
     const byId = new Map([...pairs, ...reviews.map(r => ({ id: r.id, before: r.quote, after: r.status === 'applied' ? r.written ?? r.proposal : '', review: r.status, ...(r.status === 'dismissed' || r.written !== undefined ? { offered: r.proposal } : {}), ...(r.reason ? { reason: r.reason } : {}) }))].map(p => [p.id, p]));
     if (!pairs.length && !reviews.length) return await done(0, [], []);
-    const known = await knownFor(ledgerDir, proposalsDir, target.medium, draft);
+    const known = await knownFor(ledgerDir, proposalsDir, target.medium, draft, mediumAliases);
     const prompt = buildDistillPrompt({ pairs, known, slug: draft, medium: target.medium, notes: notes.map(n => (typeof n === 'string' ? n : n?.text ?? n?.body ?? '')).filter(Boolean), reviews });
     // Through the same runs as every other call, so any provider distils and a stopped one stops here too.
     const key = `bragi-distill-${randomUUID()}`;
@@ -84,7 +84,7 @@ async function distill({ file, runDir, draftsRoot, target, draft, ledgerDir, pro
     for (const [i, c] of out.candidates.entries()) {
       const input = {
         proposed_by: 'Bragi', scope: c.scope, medium: c.scope === 'medium' ? target.medium : null, draft: null,
-        kind: c.kind, layer: c.layer,
+        kind: c.kind, layer: c.layer, register: c.register,
         ...(c.layer === 'audience' ? {
           evidence_status: c.evidence_status ?? 'inferred',
           ...(c.evidence_source ? { evidence_source: c.evidence_source } : {}),
@@ -101,7 +101,7 @@ async function distill({ file, runDir, draftsRoot, target, draft, ledgerDir, pro
       }
       if (candidates.some(x => x.proposalId === proposal.meta.id)) continue;
       candidates.push({
-        proposalId: proposal.meta.id, scope: proposal.meta.scope, medium: proposal.meta.medium, kind: proposal.meta.kind,
+        proposalId: proposal.meta.id, scope: proposal.meta.scope, medium: proposal.meta.medium, register: proposal.meta.register, kind: proposal.meta.kind,
         ...(proposal.meta.layer ? { layer: proposal.meta.layer } : {}),
         ...(proposal.meta.evidence_status ? { evidence_status: proposal.meta.evidence_status } : {}),
         ...(proposal.meta.evidence_source ? { evidence_source: proposal.meta.evidence_source } : {}),
@@ -205,7 +205,7 @@ export async function keepAdoptedEvidence({ draftsRoot, ledgerDir, proposal, dec
   for (const [i, e] of evidence.slice(0, MAX_KEPT_EVIDENCE).entries()) {
     try {
       const { example } = await createExample(examplesDirFor(ledgerDir), {
-        scope: d.scope, medium: d.medium, draft: d.draft, decided_by: d.decided_by, decided_at: d.decided_at,
+        scope: d.scope, medium: d.medium, register: d.register, draft: d.draft, decided_by: d.decided_by, decided_at: d.decided_at,
         source, source_title: storedTitle(proposal.meta.source), linked_decision: d.id,
         before: e.before, after: e.after, why: typeof candidate.why === 'string' ? candidate.why.slice(0, 500) : null,
         slug: `${slugBase}-${String(e.id ?? i).toLowerCase().replace(/[^a-z0-9]/g, '') || i}`,

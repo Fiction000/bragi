@@ -201,7 +201,8 @@ Run `bragi <command> --help` for per-command options.
 
 ### Read-only ledger & report commands
 
-- `bragi context <draft>` — print decisions and examples applying to a registered draft slug
+- `bragi context <draft> [--register <id>]` — print decisions and examples for a registered draft
+- `bragi context --medium <name> [--register <id>]` — get global and medium rules before creating a draft
 - `bragi list` — list drafts and stages (hides archived documents by default; pass `--archived` to include them, `--json` for JSON, `--github` to check PR state)
 - `bragi candidates <draft>` — extract candidate decisions from review reports
 - `bragi recurrence [draft]` — count recurring findings per active decision
@@ -346,7 +347,7 @@ Read-only (`readOnlyHint`):
 | --- | --- |
 | `list_drafts` | Every article: slug, title, medium, stage, lifecycle, archived, archivedBy, waiting-on, open decisions, due date, PRs, `prUnchecked` |
 | `get_draft` | Full scanner record for one article, including why it is at its stage |
-| `get_context` | Active style rules and examples that apply to an article, as Markdown to paste into a brief. `slug` is optional: before a draft exists, omit it or pass a planned slug, and add `medium` to include that medium's rules. The CLI `bragi context <draft>` still requires a registered slug |
+| `get_context` | Active style rules and examples that apply to an article, as Markdown to paste into a brief. `slug` is optional: before a draft exists, omit it or pass a planned slug, and add `medium` to include that medium's rules. Pass `register` to keep unrestricted and matching entries and put matching examples first |
 | `get_candidates` | Questions from one article's review reports as candidate decisions |
 | `get_recurrence` | How many articles each active decision recurs in |
 
@@ -356,6 +357,21 @@ Writes (neither writes the ledger or adopts/finishes a draft):
 | --- | --- |
 | `propose_decision` | Creates one file in the proposals folder. Never touches the ledger and never reaches `get_context` until a person adopts it |
 | `submit_draft` | Submits an inline Markdown draft (and optional copy-review report) into Bragi and returns a clickable editor URL. Refuses by default when uncommitted human edits exist |
+
+Decisions and examples can specify one `register` or a YAML list of IDs. The IDs are `r1-reflection`, `r2-builder`, `r3-discovery`, `r4-practitioner`, `r5-essay`, and `r6-official`. An omitted, null, or empty field leaves the scope unrestricted. Without a register filter, context includes all applicable entries and labels their restrictions. For example, `bragi context --medium x --register r1-reflection` excludes rules specific to other registers.
+
+In the JSON file selected by `BRAGI_CONFIG`, `mediumAliases` maps each canonical channel ID to its list of alternative names.
+
+```json
+{
+  "mediumAliases": {
+    "x-personal": ["x", "X（@sample_writer）"],
+    "x-team": ["Team Journal", "X（@sample_team）"]
+  }
+}
+```
+
+With this setting, `x` matches `SNS（X @sample_writer）` and `x-personal`. The original labels stay in the ledger. Without a mapping, bare platform names and individual accounts stay separate. Empty names or a name shared by different channels disable the mapping and produce a settings warning.
 
 An unknown draft slug comes back as an error that lists the known ones. The exception is `get_context`, which returns the global rules (plus the `medium` rules, if you pass one). `stdout` carries only the protocol.
 

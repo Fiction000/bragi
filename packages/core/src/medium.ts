@@ -2,6 +2,23 @@
 // Handles fullwidth/halfwidth width and whitespace variance plus equivalent SNS wrappers
 // (e.g. `SNS（X @sample_writer）` <-> `X（@sample_writer）`) without collapsing distinct media.
 
+export type MediumAliases = ReadonlyMap<string, string>;
+
+/** Index normalized names once per configuration. A name cannot belong to two channels. */
+export function buildMediumAliases(groups: Record<string, string[]>): MediumAliases | null {
+  const aliases = new Map<string, string>();
+  for (const [id, names] of Object.entries(groups)) {
+    const canonical = normalizeMediumKey(id);
+    if (!canonical) return null;
+    for (const name of [id, ...names]) {
+      const key = normalizeMediumKey(name);
+      if (!key || (aliases.has(key) && aliases.get(key) !== canonical)) return null;
+      aliases.set(key, canonical);
+    }
+  }
+  return aliases;
+}
+
 function unwrapOuterParens(value: string, prefix: string): string {
   const open = `${prefix}(`;
   if (!value.startsWith(open) || !value.endsWith(')')) return value;
@@ -20,7 +37,7 @@ function unwrapOuterParens(value: string, prefix: string): string {
 }
 
 /** Deterministic canonical key for a medium name, suitable for equality comparison. */
-export function normalizeMediumKey(medium: string): string {
+export function normalizeMediumKey(medium: string, aliases?: MediumAliases): string {
   let key = medium
     .normalize('NFKC')
     .replace(/\s+/g, ' ')
@@ -40,13 +57,13 @@ export function normalizeMediumKey(medium: string): string {
   // `X（@sample_writer）` and `SNS（X @sample_writer）` produce the same key.
   key = key.replace(/^([^\s()]+)\((@[^\s()]+)\)$/, '$1 $2');
 
-  return key;
+  return aliases?.get(key) ?? key;
 }
 
 /** True when both medium names are non-empty and resolve to the same canonical medium key. */
-export function sameMedium(a: string | null | undefined, b: string | null | undefined): boolean {
+export function sameMedium(a: string | null | undefined, b: string | null | undefined, aliases?: MediumAliases): boolean {
   if (!a || !b) return false;
-  const ka = normalizeMediumKey(a);
-  const kb = normalizeMediumKey(b);
+  const ka = normalizeMediumKey(a, aliases);
+  const kb = normalizeMediumKey(b, aliases);
   return ka !== '' && ka === kb;
 }

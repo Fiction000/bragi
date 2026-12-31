@@ -13,6 +13,7 @@ import {
   listCopyCatalogsService,
   proposeDecisionFor,
   readCopyCatalogService,
+  registerField,
   reportCopyWritebackService,
   SCOPES,
   submitCopySnapshotService,
@@ -164,7 +165,7 @@ export function registerTools(server: McpServer, { options, store }: ToolDeps): 
     inputSchema: {
       slug: str.regex(/^[a-z0-9][a-z0-9-]{0,80}$/), proposed_by: str.min(1).max(80), body: str.min(1).max(2000), kind: z.enum(KINDS), source: str.min(1).max(500),
       layer: z.enum(LAYERS).optional(), evidence_status: z.enum(AUDIENCE_EVIDENCE_STATUSES).optional(), evidence_source: str.min(1).max(500).optional(), evidence_date: str.regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-      scope: z.enum(SCOPES), doc_id: DOC_ID.optional(), draft: str.optional(), medium: str.optional(),
+      scope: z.enum(SCOPES), register: registerField, doc_id: DOC_ID.optional(), draft: str.optional(), medium: str.optional(),
       check: z.object({ type: z.enum(['none', 'regex']), pattern: str.max(500).optional(), message: str.max(300).optional() }).strict().optional(),
       evidence: z.array(z.object({ kind: z.enum(['proposal', 'review_finding', 'user_edit', 'report_question']), ref: str.max(200) }).strict()).max(10).optional(),
     },

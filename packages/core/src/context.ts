@@ -2,16 +2,17 @@
 // Rule: active decisions only; global + the article's medium + the article's own (scope=draft, this slug),
 // organized into three layers: Voice, Style, and Audience (with explicit observed vs inferred provenance).
 import { effectiveAudienceStatus, resolveDecisionLayer, type Decision, type Layer } from './ledger.ts';
-import { examplesFor, type Example } from './examples.ts';
-import { sameMedium } from './medium.ts';
+import { appliesToRegister, registerLabel } from './register.ts';
+import { examplesFor, registerPriority, type Example } from './examples.ts';
+import { sameMedium, type MediumAliases } from './medium.ts';
 
-export type ContextTarget = { draft: string | null; medium: string | null; preDraft?: boolean };
+export type ContextTarget = { draft: string | null; medium: string | null; mediumAliases?: MediumAliases; register?: string; preDraft?: boolean };
 
 export function decisionsFor(decisions: Decision[], target: ContextTarget): { global: Decision[]; medium: Decision[]; draft: Decision[] } {
-  const active = decisions.filter((d) => d.meta.status === 'active');
+  const active = decisions.filter((d) => d.meta.status === 'active' && appliesToRegister(d.meta.register, target.register));
   return {
     global: active.filter((d) => d.meta.scope === 'global'),
-    medium: active.filter((d) => d.meta.scope === 'medium' && sameMedium(d.meta.medium, target.medium)),
+    medium: active.filter((d) => d.meta.scope === 'medium' && sameMedium(d.meta.medium, target.medium, target.mediumAliases)),
     draft: target.draft ? active.filter((d) => d.meta.scope === 'draft' && d.meta.draft === target.draft) : [],
   };
 }
@@ -37,9 +38,9 @@ const entry = (d: Decision, layer: Layer) => {
     const provenance = status === 'observed'
       ? `区分: 観測事実（observed）　出典: ${d.meta.evidence_source}　観測日: ${d.meta.evidence_date}`
       : `区分: 推測（inferred・未観測の仮説。確定事実として扱わない）　出典: ${d.meta.evidence_source ?? d.meta.source}　日付: ${d.meta.evidence_date ?? d.meta.decided_at}`;
-    return `### ${d.meta.id}（${scopeTag(d)}・${d.meta.kind}・${badge}）\n\n${d.body}\n\n${provenance}\n決めた人・日: ${d.meta.decided_by}、${d.meta.decided_at}　出典: ${d.meta.source}${check}\n`;
+    return `### ${d.meta.id}（${scopeTag(d)}${registerLabel(d.meta.register)}・${d.meta.kind}・${badge}）\n\n${d.body}\n\n${provenance}\n決めた人・日: ${d.meta.decided_by}、${d.meta.decided_at}　出典: ${d.meta.source}${check}\n`;
   }
-  return `### ${d.meta.id}（${scopeTag(d)}・${d.meta.kind}）\n\n${d.body}\n\n決めた人・日: ${d.meta.decided_by}、${d.meta.decided_at}　出典: ${d.meta.source}${check}\n`;
+  return `### ${d.meta.id}（${scopeTag(d)}${registerLabel(d.meta.register)}・${d.meta.kind}）\n\n${d.body}\n\n決めた人・日: ${d.meta.decided_by}、${d.meta.decided_at}　出典: ${d.meta.source}${check}\n`;
 };
 
 const AUDIENCE_GUARD_NOTE =
@@ -55,7 +56,8 @@ export function renderContext(decisions: Decision[], target: ContextTarget, exam
         : '# スタイルルール：共通ルール（事前コンテキスト）')
     : `# スタイルルール：${target.draft} に適用されるルール`;
   const mediumLabel = target.medium ?? (isPreDraft ? '（未指定）' : '（不明）');
-  const lines = [heading, '', `掲載先: ${mediumLabel}　／　有効なルール ${total}件（共通 ${g.global.length}・掲載先 ${g.medium.length}・この原稿 ${g.draft.length}）`, ''];
+  const register = target.register ? `・register: ${target.register}` : '';
+  const lines = [heading, '', `掲載先: ${mediumLabel}${register}　／　有効なルール ${total}件（共通 ${g.global.length}・掲載先 ${g.medium.length}・この原稿 ${g.draft.length}）`, ''];
   if (total === 0) {
     const emptyMsg = isPreDraft ? '該当するルールはありません。' : 'この原稿に適用されるルールはありません。';
     return `${lines.join('\n')}${emptyMsg}\n${renderExamples(examples, target)}`;
@@ -85,13 +87,12 @@ const SCOPE_LABEL = { draft: 'この原稿', medium: '掲載先', global: '共�
 /** Golden examples as their own section after the decisions; nothing at all when none apply, so the context reads as before. */
 function renderExamples(examples: Example[], target: ContextTarget): string {
   const g = examplesFor(examples, target);
-  const primary = [...g.draft, ...g.medium].slice(0, MAX_CONTEXT_EXAMPLES);
-  const globalLimit = Math.min(MAX_GLOBAL_FALLBACK_EXAMPLES, MAX_CONTEXT_EXAMPLES - primary.length);
-  const globalKept = g.global.slice(0, globalLimit);
-  const list = [...primary, ...globalKept];
+  const list = [...g.draft, ...g.medium, ...g.global.slice(0, MAX_GLOBAL_FALLBACK_EXAMPLES)]
+    .sort((a, b) => registerPriority(a, b, target.register))
+    .slice(0, MAX_CONTEXT_EXAMPLES);
   if (list.length === 0) return '';
   const entries = list.map((e) => [
-    `### ${e.meta.id}（${SCOPE_LABEL[e.meta.scope]}${e.meta.scope === 'medium' ? `：${e.meta.medium}` : ''}）${e.meta.source_title ? `　原稿: ${e.meta.source_title}` : ''}`,
+    `### ${e.meta.id}（${SCOPE_LABEL[e.meta.scope]}${e.meta.scope === 'medium' ? `：${e.meta.medium}` : ''}${registerLabel(e.meta.register)}）${e.meta.source_title ? `　原稿: ${e.meta.source_title}` : ''}`,
     '',
     'Before:',
     e.before ? quoted(e.before) : '> （なし・書き足し）',
@@ -104,13 +105,15 @@ function renderExamples(examples: Example[], target: ContextTarget): string {
   ].join('\n'));
   const totalAvailable = g.draft.length + g.medium.length + g.global.length;
   const hitTotalCap = list.length === MAX_CONTEXT_EXAMPLES && list.length < totalAvailable;
-  const hitGlobalCap = globalKept.length < g.global.length && globalKept.length === MAX_GLOBAL_FALLBACK_EXAMPLES;
+  const hitGlobalCap = g.global.length > MAX_GLOBAL_FALLBACK_EXAMPLES &&
+    list.filter(e => e.meta.scope === 'global').length === MAX_GLOBAL_FALLBACK_EXAMPLES;
+  const order = target.register ? '指定したレジスターの例を優先して' : '新しい順に';
   const capSuffix = hitTotalCap && hitGlobalCap
-    ? `、新しい順に ${MAX_CONTEXT_EXAMPLES}件まで・共通は ${MAX_GLOBAL_FALLBACK_EXAMPLES}件まで`
+    ? `、${order} ${MAX_CONTEXT_EXAMPLES}件まで・共通は ${MAX_GLOBAL_FALLBACK_EXAMPLES}件まで`
     : hitTotalCap
-      ? `、新しい順に ${MAX_CONTEXT_EXAMPLES}件まで`
+      ? `、${order} ${MAX_CONTEXT_EXAMPLES}件まで`
       : hitGlobalCap
-        ? `、共通は新しい順に ${MAX_GLOBAL_FALLBACK_EXAMPLES}件まで`
+        ? `、共通は${order} ${MAX_GLOBAL_FALLBACK_EXAMPLES}件まで`
         : '';
   return [
     '', '## 具体的な修正例（Golden Examples: Before → After）', '',

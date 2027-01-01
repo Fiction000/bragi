@@ -53,7 +53,7 @@ import { createSourceSession, normalizeForTextarea, parseSourceEdit, type Source
 import { acceptSuggestion, addSuggestion, adoptedAtSelection, createSuggestionPlugin, isViewOnly, locateQuote, openSuggestion, ProposalAdopted, ProposalQuote, proposalFreeDoc, rejectSuggestion, resetSuggestion, restoreSuggestions, serializeSuggestions, stripProposalMarks, suggestionKey, suggestionsFor } from './suggestions.mjs';
 import { backupKey, takeBackup } from './local-backup.mjs';
 import { awaitAgentRun, cancelAgentRun, startAgentRun, waitWhileComposing } from './agent-run';
-import { createLookaheadController } from './prefetch';
+import { createLookaheadController, safeFocusSnippet } from './prefetch';
 import ConfirmDialog from './confirm-dialog';
 import { ConflictBand, ConflictPanel } from './conflict-panel';
 import { resolveConflictBody, type ConflictResolution, type ConflictView } from './conflict-resolve.mjs';
@@ -993,7 +993,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   // Local, $0 server prewarm (judgmentBrief + reviewSections + articleWindow); never calls any LLM API.
   const warmLocalContext = (kind: 'edit' | 'ask', draftId: string, revision: string, focusText = '') => {
     if (!draftId || !revision) return;
-    const focus = focusText.trim().slice(0, 80);
+    const focus = safeFocusSnippet(focusText, 80);
     const key = `${kind}:${draftId}:${revision}:${focus}`;
     const route = kind === 'ask'
       ? `${apiBase}/api/asks/prefetch?target=${encodeURIComponent(draftId)}&revision=${encodeURIComponent(revision)}${focus ? `&focus=${encodeURIComponent(focus)}` : ''}`
@@ -2069,7 +2069,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       if (!canEdit && !canAsk) return;
       const snapshot = selectionSnapshotOf(editor);
       const { from, to } = editor.state.selection;
-      const focus = to > from ? editor.state.doc.textBetween(from, Math.min(to, from + 80), ' ', ' ').trim().slice(0, 80) : '';
+      const focus = to > from ? safeFocusSnippet(editor.state.doc.textBetween(from, Math.min(to, from + 160), ' ', ' '), 80) : '';
       const kind = canAsk ? 'ask' : 'edit';
       const warmKey = `${kind}:${draftId}:${revision}:${focus}`;
       const route = kind === 'ask'

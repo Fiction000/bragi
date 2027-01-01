@@ -88,61 +88,75 @@ export async function awaitAgentRun<T extends Record<string, any> = Record<strin
   let immediatePoll = false;
 
   if (streaming && streamUrl) {
-    const response = await fetchImpl(streamUrl, { headers: { Accept: 'text/event-stream' }, signal });
-    if (!stillMine() || signal?.aborted) {
-      void response.body?.cancel?.().catch(() => {});
-      return null;
+    let response: Response | null = null;
+    try {
+      response = await fetchImpl(streamUrl, { headers: { Accept: 'text/event-stream' }, signal });
+    } catch (error) {
+      if (!stillMine() || signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')) return null;
+      // Initial SSE connection failure: fall back immediately to GET polling without losing the active run.
+      immediatePoll = true;
     }
-    if (response.status !== 204) {
-      if (!response.ok) {
-        const result = await response.json().catch(() => ({})) as T;
-        return stillMine() ? { ok: false, status: response.status, result } : null;
+    if (response) {
+      if (!stillMine() || signal?.aborted) {
+        void response.body?.cancel?.().catch(() => {});
+        return null;
       }
-      const contentType = response.headers.get('content-type') ?? '';
-      if (response.body && /\btext\/event-stream\b/i.test(contentType)) {
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder('utf-8');
-        let buffer = '';
-        try {
-          for (;;) {
-            const { value, done } = await reader.read();
-            if (!stillMine() || signal?.aborted) {
-              void reader.cancel().catch(() => {});
-              return null;
-            }
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            const blocks = buffer.split(/\r?\n\r?\n/);
-            buffer = blocks.pop() ?? '';
-            for (const block of blocks) {
-              const parsed = parseSseBlock(block);
-              if (!parsed) continue;
-              if (parsed.event === 'chunk') {
-                try {
-                  const chunk = JSON.parse(parsed.data) as AgentStreamChunk;
-                  if (stillMine()) onChunk?.(chunk);
-                } catch { /* ignore malformed chunk preview */ }
-              } else if (parsed.event === 'done') {
-                const result = JSON.parse(parsed.data) as T;
+      if (response.status === 204) {
+        // Non-streaming provider: fall through to GET polling.
+      } else if (!response.ok) {
+        // Any non-ok /stream response falls back immediately to GET polling (which returns the definitive error if the run is gone).
+        void response.body?.cancel?.().catch(() => {});
+        immediatePoll = true;
+      } else {
+        const contentType = response.headers.get('content-type') ?? '';
+        if (response.body && /\btext\/event-stream\b/i.test(contentType)) {
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder('utf-8');
+          let buffer = '';
+          try {
+            for (;;) {
+              const { value, done } = await reader.read();
+              if (!stillMine() || signal?.aborted) {
                 void reader.cancel().catch(() => {});
-                return stillMine() ? { ok: true, status: 200, result } : null;
+                return null;
+              }
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              const blocks = buffer.split(/\r?\n\r?\n/);
+              buffer = blocks.pop() ?? '';
+              for (const block of blocks) {
+                const parsed = parseSseBlock(block);
+                if (!parsed) continue;
+                if (parsed.event === 'chunk') {
+                  try {
+                    const chunk = JSON.parse(parsed.data) as AgentStreamChunk;
+                    if (stillMine()) onChunk?.(chunk);
+                  } catch { /* ignore malformed chunk preview */ }
+                } else if (parsed.event === 'done') {
+                  const result = JSON.parse(parsed.data) as T;
+                  void reader.cancel().catch(() => {});
+                  return stillMine() ? { ok: true, status: 200, result } : null;
+                }
               }
             }
+            buffer += decoder.decode();
+            const tail = parseSseBlock(buffer);
+            if (tail?.event === 'done') {
+              const result = JSON.parse(tail.data) as T;
+              return stillMine() ? { ok: true, status: 200, result } : null;
+            }
+          } catch (error) {
+            void reader.cancel().catch(() => {});
+            if (!stillMine() || signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')) return null;
+            // If the SSE connection dropped before `done`, fall through to GET polling to recover the final state.
+            immediatePoll = true;
           }
-          buffer += decoder.decode();
-          const tail = parseSseBlock(buffer);
-          if (tail?.event === 'done') {
-            const result = JSON.parse(tail.data) as T;
-            return stillMine() ? { ok: true, status: 200, result } : null;
-          }
-        } catch (error) {
-          void reader.cancel().catch(() => {});
-          if (!stillMine() || signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')) return null;
-          // If the SSE connection dropped before `done`, fall through to GET polling to recover the final state.
+          // Stream ended cleanly without a terminal `done` frame: poll immediately once to pick up settled state.
+          immediatePoll = true;
+        } else {
+          void response.body?.cancel?.().catch(() => {});
           immediatePoll = true;
         }
-        // Stream ended cleanly without a terminal `done` frame: poll immediately once to pick up settled state.
-        immediatePoll = true;
       }
     }
   }

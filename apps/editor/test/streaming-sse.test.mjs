@@ -10,7 +10,8 @@ import { fileURLToPath } from 'node:url';
 import { anthropicComplete } from '../providers/adapters/anthropic-messages.mjs';
 import { descriptorFor } from '../providers/descriptors.mjs';
 import { ProviderError } from '../providers/errors.mjs';
-import { extractPartialJsonString } from '../stream-preview.mjs';
+import { EventEmitter } from 'node:events';
+import { extractPartialJsonString, streamSessionSse } from '../stream-preview.mjs';
 import { createEditorServer } from '../server.mjs';
 import { awaitAgentRun } from '../src/agent-run.ts';
 
@@ -84,6 +85,26 @@ test('anthropicComplete parses real Anthropic SSE chunks (including split UTF-8 
       res.write(sseFrame('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'first' } }));
       // Leave open until aborted.
     }
+    if (mode === 'premature_eof') {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(sseFrame('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '{"answer":"partial valid-looking json"}' } }));
+      res.end(); // EOF without message_stop must NOT resolve as complete!
+      return;
+    }
+    if (mode === 'done_sentinel') {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(sseFrame('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '{"answer":"ok"}' } }));
+      res.write('data: [DONE]\n\n');
+      res.write(sseFrame('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' } }));
+      res.end(sseFrame('message_stop', { type: 'message_stop' }));
+      return;
+    }
+    if (mode === 'done_without_stop') {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(sseFrame('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '{"answer":"incomplete"}' } }));
+      res.end('data: [DONE]\n\n');
+      return;
+    }
   });
   const port = await listen(server);
   const complete = anthropicComplete({ apiKey: 'k', baseUrl: `http://127.0.0.1:${port}` });
@@ -121,6 +142,24 @@ test('anthropicComplete parses real Anthropic SSE chunks (including split UTF-8 
     await assert.rejects(
       fastTimeout('hello', { onChunk: () => {} }),
       { kind: 'timeout', provider: 'anthropic' },
+    );
+
+    // P1-2: premature EOF without message_stop must reject (never accept partial JSON as complete).
+    mode = 'premature_eof';
+    await assert.rejects(
+      complete('hello', { onChunk: () => {} }),
+      { kind: 'network', provider: 'anthropic' },
+    );
+
+    // P1-2: [DONE] sentinel line must not fail JSON.parse when paired with message_stop.
+    mode = 'done_sentinel';
+    assert.equal(await complete('hello', { onChunk: () => {} }), '{"answer":"ok"}');
+
+    // P1-2: [DONE] sentinel without message_stop still rejects as incomplete stream (not parse error).
+    mode = 'done_without_stop';
+    await assert.rejects(
+      complete('hello', { onChunk: () => {} }),
+      { kind: 'network', provider: 'anthropic' },
     );
   } finally {
     await new Promise(resolve => { server.closeAllConnections?.(); server.close(resolve); });
@@ -346,4 +385,129 @@ test('non-streaming adapters keep streaming: false, return 204 on /stream, and c
     await rm(tmp, { recursive: true, force: true });
     for (const key of ENV_KEYS) if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
   }
+});
+
+test('P1-3: initial SSE connection error or 502 falls back immediately to GET polling without losing the active run', async () => {
+  // 1. Network error on initial SSE fetch recovers immediately via pollUrl.
+  let pollCalls = 0;
+  const networkOutcome = await awaitAgentRun({
+    streamUrl: 'http://127.0.0.1/api/asks/abc/stream?target=sample',
+    pollUrl: 'http://127.0.0.1/api/asks/abc?target=sample',
+    streaming: true,
+    stillMine: () => true,
+    pollMs: 700,
+    maxPolls: 5,
+    fetchImpl: async url => {
+      if (String(url).includes('/stream')) throw new TypeError('fetch failed');
+      pollCalls++;
+      return new Response(json({ status: 'completed', answer: 'Recovered after SSE throw' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  });
+  assert.equal(pollCalls, 1);
+  assert.equal(networkOutcome?.ok, true);
+  assert.equal(networkOutcome?.result.answer, 'Recovered after SSE throw');
+
+  // 2. Proxy 502 on initial /stream also falls back immediately to GET polling.
+  let proxyPollCalls = 0;
+  const proxyOutcome = await awaitAgentRun({
+    streamUrl: 'http://127.0.0.1/api/edits/def/stream?target=sample',
+    pollUrl: 'http://127.0.0.1/api/edits/def?target=sample',
+    streaming: true,
+    stillMine: () => true,
+    pollMs: 700,
+    maxPolls: 5,
+    fetchImpl: async url => {
+      if (String(url).includes('/stream')) return new Response('Bad Gateway', { status: 502 });
+      proxyPollCalls++;
+      return new Response(json({ status: 'completed', replacement: 'Recovered edit' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  });
+  assert.equal(proxyPollCalls, 1);
+  assert.equal(proxyOutcome?.ok, true);
+  assert.equal(proxyOutcome?.result.replacement, 'Recovered edit');
+});
+
+test('P2-2: streamSessionSse cleans up immediately when req is already destroyed/aborted before subscribe', async () => {
+  let subscribeCalls = 0;
+  const active = new Set();
+  const mockAgent = {
+    subscribe(_runId, listener) {
+      subscribeCalls++;
+      active.add(listener);
+      return () => { active.delete(listener); };
+    },
+  };
+
+  // Case 1: req already destroyed before streamSessionSse runs -> never subscribes, never leaks keepalive.
+  const preClosedReq = Object.assign(new EventEmitter(), { destroyed: true, aborted: true });
+  const preClosedRes = Object.assign(new EventEmitter(), {
+    destroyed: false,
+    writableEnded: false,
+    writeHead() {},
+    flushHeaders() {},
+    write() {},
+    end() { this.writableEnded = true; },
+  });
+  const immediate = await streamSessionSse({
+    req: preClosedReq,
+    res: preClosedRes,
+    agent: mockAgent,
+    runId: 'run-1',
+    getResult: () => null,
+    onRunDone: () => ({ status: 'completed' }),
+  });
+  assert.equal(immediate, true);
+  assert.equal(subscribeCalls, 0, 'pre-disconnected req must not register an agent listener');
+  assert.equal(active.size, 0);
+
+  // Case 2: req disconnects during flushHeaders (before subscribe) -> never subscribes, cleans up cleanly.
+  const midReq = Object.assign(new EventEmitter(), { destroyed: false, aborted: false });
+  const midRes = Object.assign(new EventEmitter(), {
+    destroyed: false,
+    writableEnded: false,
+    writeHead() {},
+    flushHeaders() { midReq.destroyed = true; midReq.aborted = true; },
+    write() {},
+    end() { this.writableEnded = true; },
+  });
+  await streamSessionSse({
+    req: midReq,
+    res: midRes,
+    agent: mockAgent,
+    runId: 'run-2',
+    getResult: () => null,
+    onRunDone: () => ({ status: 'completed' }),
+  });
+  assert.equal(subscribeCalls, 0, 'req disconnected during header flush must not register listener');
+  assert.equal(active.size, 0);
+
+  // Case 3: req emits aborted after subscribe -> unsubscribes immediately and settles.
+  const liveReq = Object.assign(new EventEmitter(), { destroyed: false, aborted: false });
+  const liveRes = Object.assign(new EventEmitter(), {
+    destroyed: false,
+    writableEnded: false,
+    writeHead() {},
+    flushHeaders() {},
+    write() {},
+    end() { this.writableEnded = true; },
+  });
+  const pending = streamSessionSse({
+    req: liveReq,
+    res: liveRes,
+    agent: mockAgent,
+    runId: 'run-3',
+    getResult: () => null,
+    onRunDone: () => ({ status: 'completed' }),
+  });
+  assert.equal(subscribeCalls, 1);
+  assert.equal(active.size, 1);
+  liveReq.emit('aborted');
+  await pending;
+  assert.equal(active.size, 0, 'aborted req must unsubscribe listener immediately');
 });

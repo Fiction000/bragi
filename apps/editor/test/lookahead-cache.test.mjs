@@ -12,7 +12,8 @@ import { clearBriefCache, createBriefCache, judgmentBrief } from '../brief.mjs';
 import { createContextCache } from '../context-cache.mjs';
 import { articleWindow } from '../ask.mjs';
 import { createEditorServer } from '../server.mjs';
-import { createLookaheadController } from '../src/prefetch.ts';
+import { createSecretStore, useSecrets } from '../secrets.mjs';
+import { createLookaheadController, safeFocusSnippet } from '../src/prefetch.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixture = path.join(here, 'fixtures/run');
@@ -301,6 +302,131 @@ test('/api/edits/prefetch and /api/asks/prefetch warm local context with zero up
   } finally {
     await new Promise(resolve => server.close(resolve));
     await new Promise(resolve => fakeApi.close(resolve));
+    await rm(tmp, { recursive: true, force: true });
+    for (const key of ENV_KEYS) if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
+  }
+});
+
+test('P1-1: constant source revision never reuses stale or deleted manuscript text in a new Ask prompt', async () => {
+  const saved = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
+  for (const key of ENV_KEYS) delete process.env[key];
+  const capturedPrompts = [];
+  const fakeApi = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    capturedPrompts.push(String(body?.messages?.[0]?.content ?? ''));
+    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+    res.write(`event: content_block_delta\ndata: ${json({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '{"answer":"最新の原稿を読みました。"}' } })}\n\n`);
+    res.write(`event: message_delta\ndata: ${json({ type: 'message_delta', delta: { stop_reason: 'end_turn' } })}\n\n`);
+    res.end(`event: message_stop\ndata: ${json({ type: 'message_stop' })}\n\n`);
+  });
+  const apiPort = await listen(fakeApi);
+  Object.assign(process.env, {
+    BRAGI_AGENT: 'anthropic',
+    BRAGI_ANTHROPIC_API_KEY: 'fake',
+    BRAGI_ANTHROPIC_BASE_URL: `http://127.0.0.1:${apiPort}`,
+  });
+
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-stale-source-'));
+  const run = path.join(tmp, 'run');
+  await cp(fixture, run, { recursive: true });
+  const sourcePath = path.join(run, '05_final/sample.md');
+  await writeFile(path.join(run, 'editor-targets.json'), json({ targets: [{ id: 'sample', title: 'Sample', medium: 'Synthetic', version: 'test', source: '05_final/sample.md' }] }));
+  await writeFile(sourcePath, '# Title\n\n## Old Section\n\nSECRET_DELETED_PASSAGE should never reappear.\n');
+
+  const server = await createEditorServer({ run, port: 0, distill: null });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const draftBefore = await (await fetch(`${origin}/api/drafts/sample`)).json();
+    assert.equal(draftBefore.revision, 'source', 'run-only source draft uses constant source revision');
+
+    // Warm context cache while SECRET_DELETED_PASSAGE is present.
+    const pref = await (await fetch(`${origin}/api/asks/prefetch?target=sample&revision=${draftBefore.revision}`)).json();
+    assert.equal(pref.warmed, true);
+
+    // Externally edit/delete the passage on disk while revision remains constant 'source'.
+    await writeFile(sourcePath, '# Title\n\n## Fresh Section\n\nBRAND_NEW_PASSAGE only.\n');
+    const draftAfter = await (await fetch(`${origin}/api/drafts/sample`)).json();
+    assert.equal(draftAfter.revision, 'source');
+
+    // Ask must use BRAND_NEW_PASSAGE and must NEVER reuse SECRET_DELETED_PASSAGE from cache.
+    const askRes = await fetch(`${origin}/api/asks`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin },
+      body: json({ target: 'sample', revision: draftAfter.revision, scope: { kind: 'article' }, question: '何が書いてありますか？' }),
+    });
+    assert.equal(askRes.status, 202);
+    const { id } = await askRes.json();
+    for (let i = 0; i < 40; i++) {
+      const state = await (await fetch(`${origin}/api/asks/${id}?target=sample`)).json();
+      if (state.status === 'completed' || state.status === 'failed') break;
+      await new Promise(r => setTimeout(r, 15));
+    }
+    assert.equal(capturedPrompts.length, 1);
+    assert.ok(!capturedPrompts[0].includes('SECRET_DELETED_PASSAGE'), 'deleted manuscript text must never leak into Ask prompt');
+    assert.ok(capturedPrompts[0].includes('BRAND_NEW_PASSAGE'), 'Ask prompt must contain updated manuscript text');
+  } finally {
+    await new Promise(resolve => { server.closeAllConnections?.(); server.close(resolve); });
+    await new Promise(resolve => { fakeApi.closeAllConnections?.(); fakeApi.close(resolve); });
+    await rm(tmp, { recursive: true, force: true });
+    for (const key of ENV_KEYS) if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
+  }
+});
+
+test('P2-1: safeFocusSnippet preserves surrogate pairs at 80-char boundary and never throws URIError', () => {
+  const boundaryEmoji = `${'a'.repeat(79)}🌊trailing`;
+  const truncated = safeFocusSnippet(boundaryEmoji, 80);
+  assert.equal(truncated, `${'a'.repeat(79)}🌊`);
+  assert.doesNotThrow(() => encodeURIComponent(truncated));
+
+  // Pre-split lone high or low surrogate from ProseMirror textBetween slice is also sanitized cleanly.
+  const loneHigh = `${'b'.repeat(79)}\uD83C`;
+  const loneLow = `\uDF0A${'c'.repeat(10)}`;
+  assert.equal(safeFocusSnippet(loneHigh, 80), 'b'.repeat(79));
+  assert.equal(safeFocusSnippet(loneLow, 80), 'c'.repeat(10));
+  assert.doesNotThrow(() => encodeURIComponent(safeFocusSnippet(loneHigh, 80)));
+  assert.doesNotThrow(() => encodeURIComponent(safeFocusSnippet(loneLow, 80)));
+});
+
+test('P2-3: cold /api/asks/prefetch and /api/edits/prefetch never touch secrets/Keychain CLI', async () => {
+  const saved = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
+  for (const key of ENV_KEYS) delete process.env[key];
+  process.env.BRAGI_AGENT = 'anthropic';
+  // Deliberately leave BRAGI_ANTHROPIC_API_KEY unset so resolveAgent() would call defaultSecrets().peek().
+
+  let peekCalls = 0;
+  useSecrets(createSecretStore({
+    backend: {
+      canPersist: async () => true,
+      peek() { peekCalls++; return null; },
+      get: async () => null,
+      set: async () => {},
+      remove: async () => {},
+    },
+  }));
+
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-prefetch-nokeychain-'));
+  const run = path.join(tmp, 'run');
+  await cp(fixture, run, { recursive: true });
+  const server = await createEditorServer({ run, port: 0, distill: null });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const target = (await (await fetch(`${origin}/api/targets`)).json())[0].id;
+    const draft = await (await fetch(`${origin}/api/drafts/${target}`)).json();
+
+    const askPref = await fetch(`${origin}/api/asks/prefetch?target=${target}&revision=${draft.revision}`);
+    assert.equal(askPref.status, 200);
+    assert.equal((await askPref.json()).warmed, true);
+
+    const editPref = await fetch(`${origin}/api/edits/prefetch?target=${target}&revision=${draft.revision}`);
+    assert.equal(editPref.status, 200);
+    assert.equal((await editPref.json()).warmed, true);
+
+    assert.equal(peekCalls, 0, 'prefetch routes must never invoke Keychain/secrets peek');
+  } finally {
+    useSecrets(null);
+    await new Promise(resolve => server.close(resolve));
     await rm(tmp, { recursive: true, force: true });
     for (const key of ENV_KEYS) if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
   }

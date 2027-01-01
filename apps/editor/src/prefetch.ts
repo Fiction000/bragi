@@ -10,6 +10,17 @@ export type SelectionSnapshot = {
   isNode: boolean;
 };
 
+/**
+ * Truncates `text` to at most `maxCodePoints` Unicode code points without splitting UTF-16 surrogate pairs
+ * and strips any unpaired surrogates so `encodeURIComponent()` can never throw `URIError`.
+ */
+export function safeFocusSnippet(text: string, maxCodePoints = 80): string {
+  const cleaned = String(text ?? '')
+    .trim()
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
+  return Array.from(cleaned).slice(0, maxCodePoints).join('');
+}
+
 const sameSnapshot = (a: SelectionSnapshot | null, b: SelectionSnapshot) =>
   Boolean(a && a.doc === b.doc && a.from === b.from && a.to === b.to && a.isNode === b.isNode);
 

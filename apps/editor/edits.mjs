@@ -171,10 +171,8 @@ function settleEditSession(session, run, activity) {
 
 export async function handleEditsApi({ req, res, apiPath, runDir, targets, currentDraft, readBody, send, activity = null, briefFor = async () => ({ count: 0, text: '' }), readImage = async () => null }) {
   if (!apiPath.startsWith('/api/edits')) return false;
-  const agent = resolveAgent();
-  if (req.method === 'GET' && apiPath === '/api/edits/enabled') return send(res, 200, { enabled: Boolean(agent), agent: agent?.name ?? null });
-  if (!agent) return send(res, 503, { error: 'Agent API is not configured', code: 'agent_unconfigured' });
-  // Local, $0 lookahead: pre-warms judgmentBrief and draft context on selection settle / ⌘K open without calling the LLM.
+  // Local, $0 lookahead: pre-warms judgmentBrief and draft context on selection settle / ⌘K open without
+  // touching provider resolution, secrets/Keychain, or any LLM API.
   if (req.method === 'GET' && apiPath === '/api/edits/prefetch') {
     const params = new URL(req.url, 'http://localhost').searchParams;
     const target = targets.get(params.get('target') ?? '');
@@ -182,6 +180,9 @@ export async function handleEditsApi({ req, res, apiPath, runDir, targets, curre
     const prepared = await defaultContextCache.prepare({ runDir, target, currentDraft, briefFor, revision: params.get('revision') || null, includeSections: false });
     return send(res, 200, prepared);
   }
+  const agent = resolveAgent();
+  if (req.method === 'GET' && apiPath === '/api/edits/enabled') return send(res, 200, { enabled: Boolean(agent), agent: agent?.name ?? null });
+  if (!agent) return send(res, 503, { error: 'Agent API is not configured', code: 'agent_unconfigured' });
   if (req.method === 'POST' && apiPath === '/api/edits') {
     const body = await readBody(req);
     const shaped = key => Boolean(body && typeof body === 'object' && Object.hasOwn(body, key));

@@ -107,11 +107,17 @@ export function wantsEventStream(req) {
   return /\btext\/event-stream\b/i.test(String(req?.headers?.accept ?? ''));
 }
 
+const isDisconnected = (req, res) => Boolean(req?.destroyed || req?.aborted || res?.destroyed || res?.writableEnded);
+
 /**
  * Streams a run over SSE (`event: chunk` / `event: done`).
  * Responds `204 No Content` when the provider does not support live streaming, signalling the client to fall back to polling.
  */
 export function streamSessionSse({ req, res, agent, runId, getResult, onRunDone, formatChunk }) {
+  if (isDisconnected(req, res)) {
+    if (!res?.writableEnded && !res?.destroyed) res?.end?.();
+    return true;
+  }
   if (typeof agent?.subscribe !== 'function' || (!runId && !getResult())) {
     res.writeHead(204);
     res.end();
@@ -125,6 +131,11 @@ export function streamSessionSse({ req, res, agent, runId, getResult, onRunDone,
   });
   res.flushHeaders?.();
 
+  if (isDisconnected(req, res)) {
+    if (!res.writableEnded && !res.destroyed) res.end();
+    return true;
+  }
+
   const existing = getResult();
   if (existing) {
     res.write(`event: done\ndata: ${JSON.stringify(existing)}\n\n`);
@@ -135,17 +146,15 @@ export function streamSessionSse({ req, res, agent, runId, getResult, onRunDone,
   return new Promise(resolve => {
     let closed = false;
     let unsubscribe = () => {};
-    const keepalive = setInterval(() => {
-      if (!closed && !res.writableEnded && !res.destroyed) res.write(': keepalive\n\n');
-    }, KEEPALIVE_MS);
-    keepalive.unref?.();
+    let keepalive = null;
 
     const finish = () => {
       if (closed) return;
       closed = true;
-      clearInterval(keepalive);
+      if (keepalive !== null) { clearInterval(keepalive); keepalive = null; }
       unsubscribe();
       req.removeListener?.('close', finish);
+      req.removeListener?.('aborted', finish);
       res.removeListener?.('close', finish);
       res.removeListener?.('error', finish);
       if (!res.writableEnded && !res.destroyed) res.end();
@@ -158,8 +167,20 @@ export function streamSessionSse({ req, res, agent, runId, getResult, onRunDone,
     };
 
     req.once?.('close', finish);
+    req.once?.('aborted', finish);
     res.once?.('close', finish);
     res.once?.('error', finish);
+
+    if (isDisconnected(req, res)) {
+      finish();
+      return;
+    }
+
+    keepalive = setInterval(() => {
+      if (isDisconnected(req, res)) { finish(); return; }
+      if (!closed) res.write(': keepalive\n\n');
+    }, KEEPALIVE_MS);
+    keepalive.unref?.();
 
     const unsub = agent.subscribe(runId, event => {
       if (closed) return;

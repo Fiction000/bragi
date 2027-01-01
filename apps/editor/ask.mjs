@@ -174,10 +174,8 @@ export async function handleAskApi(deps) {
   if (unknown.length) throw new TypeError(`handleAskApi takes read-only dependencies only (got ${unknown.join(', ')})`);
   const { req, res, apiPath, runDir, targets, currentDraft, readBody, send, briefFor = async () => ({ count: 0, text: '' }), readImage = async () => null, store = defaultStore } = deps;
   if (!apiPath.startsWith('/api/asks')) return false;
-  const agent = resolveAgent();
-  if (req.method === 'GET' && apiPath === '/api/asks/enabled') return send(res, 200, { enabled: Boolean(agent), agent: agent?.name ?? null });
-  if (!agent) return send(res, 503, { error: 'Agent API is not configured', code: 'agent_unconfigured' });
-  // Local, $0 lookahead: pre-warms judgmentBrief, reviewSections and articleWindow for the active draft without calling the LLM.
+  // Local, $0 lookahead: pre-warms judgmentBrief, reviewSections and articleWindow for the active draft without
+  // touching provider resolution, secrets/Keychain, or any LLM API.
   if (req.method === 'GET' && apiPath === '/api/asks/prefetch') {
     const params = new URL(req.url, 'http://localhost').searchParams;
     const target = targets.get(params.get('target') ?? '');
@@ -186,12 +184,15 @@ export async function handleAskApi(deps) {
     const prepared = await defaultContextCache.prepare({
       runDir, target, currentDraft, briefFor,
       revision: params.get('revision') || null,
-      focusText: focusParam.slice(0, 80),
+      focusText: Array.from(focusParam).slice(0, 80).join(''),
       includeSections: true,
       buildWindow: articleWindow,
     });
     return send(res, 200, prepared);
   }
+  const agent = resolveAgent();
+  if (req.method === 'GET' && apiPath === '/api/asks/enabled') return send(res, 200, { enabled: Boolean(agent), agent: agent?.name ?? null });
+  if (!agent) return send(res, 503, { error: 'Agent API is not configured', code: 'agent_unconfigured' });
   if (req.method === 'POST' && apiPath === '/api/asks') {
     const body = await readBody(req);
     if (!validAskRequest(body)) return send(res, 400, { error: 'Invalid ask' });

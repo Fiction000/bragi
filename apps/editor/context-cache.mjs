@@ -1,11 +1,16 @@
 // Local, $0, revision-keyed lookahead cache for draft context (reviewSections + articleWindow).
 // Pre-warmed on selection settle or when ⌘K / Ask opens; immediately invalidated on any draft revision change.
 // Never triggers any external or paid API call.
+import { createHash } from 'node:crypto';
 import { reviewSections } from './review.mjs';
 
 const DEFAULT_TTL_MS = 60_000;
 const DEFAULT_MAX_ENTRIES = 64;
 const MAX_WINDOWS_PER_ENTRY = 16;
+
+const hashMarkdown = markdown => createHash('sha256').update(markdown).digest('hex');
+const safeSliceCodePoints = (str, max = 80) =>
+  Array.from(String(str ?? '').replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '')).slice(0, max).join('');
 
 function setBounded(map, key, value, max) {
   if (map.has(key)) map.delete(key);
@@ -14,14 +19,15 @@ function setBounded(map, key, value, max) {
 }
 
 /**
- * Revision-keyed in-memory context cache for `reviewSections(markdown)` and `articleWindow(markdown, focus)`.
- * Every lookup checks `entry.revision === revision` so a modified draft can never receive stale sections or windows.
+ * Revision + content-hash keyed in-memory context cache for `reviewSections(markdown)` and `articleWindow(markdown, focus)`.
+ * Every lookup checks both `entry.revision === revision` and exact markdown content hash so even a constant
+ * `'source'` revision can never serve stale sections or windows after edits or deletions.
  */
 export function createContextCache({ now = () => Date.now(), ttlMs = DEFAULT_TTL_MS, maxEntries = DEFAULT_MAX_ENTRIES } = {}) {
   const entries = new Map();
   const keyOf = (runDir, targetId) => `${runDir}\0${targetId}`;
 
-  const freshEntry = (runDir, targetId, revision) => {
+  const freshEntry = (runDir, targetId, revision, markdown) => {
     const key = keyOf(runDir, targetId);
     const entry = entries.get(key);
     if (!entry) return null;
@@ -29,13 +35,17 @@ export function createContextCache({ now = () => Date.now(), ttlMs = DEFAULT_TTL
       entries.delete(key);
       return null;
     }
+    if (markdown !== undefined && (entry.markdown !== markdown || entry.contentHash !== hashMarkdown(markdown))) {
+      entries.delete(key);
+      return null;
+    }
     return entry;
   };
 
   const ensureEntry = (runDir, targetId, revision, markdown) => {
-    const existing = freshEntry(runDir, targetId, revision);
+    const existing = freshEntry(runDir, targetId, revision, markdown);
     if (existing) return existing;
-    const entry = { revision, markdown, sections: null, windows: new Map(), warmedAt: now() };
+    const entry = { revision, contentHash: hashMarkdown(markdown), markdown, sections: null, windows: new Map(), warmedAt: now() };
     setBounded(entries, keyOf(runDir, targetId), entry, maxEntries);
     return entry;
   };
@@ -43,8 +53,8 @@ export function createContextCache({ now = () => Date.now(), ttlMs = DEFAULT_TTL
   return {
     get size() { return entries.size; },
 
-    get(runDir, targetId, revision) {
-      return freshEntry(runDir, targetId, revision);
+    get(runDir, targetId, revision, markdown) {
+      return freshEntry(runDir, targetId, revision, markdown);
     },
 
     sectionsFor(runDir, targetId, revision, markdown) {
@@ -73,10 +83,11 @@ export function createContextCache({ now = () => Date.now(), ttlMs = DEFAULT_TTL
       const entry = ensureEntry(runDir, target.id, draft.revision, markdown);
       if (includeSections && !entry.sections) entry.sections = reviewSections(markdown);
       if (typeof buildWindow === 'function') {
+        const snippet = safeSliceCodePoints(focusText, 80);
         const resolvedFocus = typeof focus === 'number' && Number.isFinite(focus)
           ? Math.max(0, Math.floor(focus))
-          : focusText
-            ? Math.max(0, markdown.indexOf(focusText.slice(0, 80)))
+          : snippet
+            ? Math.max(0, markdown.indexOf(snippet))
             : 0;
         if (!entry.windows.has(resolvedFocus)) {
           setBounded(entry.windows, resolvedFocus, buildWindow(markdown, resolvedFocus), MAX_WINDOWS_PER_ENTRY);
@@ -109,6 +120,6 @@ export function createContextCache({ now = () => Date.now(), ttlMs = DEFAULT_TTL
 }
 
 export const defaultContextCache = createContextCache();
-export const getPreparedContext = (runDir, targetId, revision) => defaultContextCache.get(runDir, targetId, revision);
+export const getPreparedContext = (runDir, targetId, revision, markdown) => defaultContextCache.get(runDir, targetId, revision, markdown);
 export const invalidatePreparedContext = (runDir, targetId = null) => defaultContextCache.invalidate(runDir, targetId);
 export const clearContextCache = () => defaultContextCache.clear();

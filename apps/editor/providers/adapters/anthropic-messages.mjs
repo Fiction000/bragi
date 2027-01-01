@@ -54,8 +54,10 @@ async function readAnthropicStream(response, { signal, onChunk }) {
       else if (line.startsWith('data:')) dataLines.push(line.startsWith('data: ') ? line.slice(6) : line.slice(5));
     }
     if (!dataLines.length) return;
+    const rawData = dataLines.join('\n').trim();
+    if (rawData === '[DONE]') return;
     let payload;
-    try { payload = JSON.parse(dataLines.join('\n')); }
+    try { payload = JSON.parse(rawData); }
     catch { throw new ProviderError('parse', ANTHROPIC); }
     const type = payload?.type || eventName;
     if (type === 'error') throw new ProviderError(streamErrorKind(payload?.error?.type), ANTHROPIC);
@@ -106,6 +108,7 @@ async function readAnthropicStream(response, { signal, onChunk }) {
   if (signal?.aborted) throw abortedStreamError(signal);
   if (stopReason === 'refusal') throw new ProviderError('refused', ANTHROPIC);
   if (stopReason === 'max_tokens') throw new ProviderError('truncated', ANTHROPIC);
+  if (!stopped) throw new ProviderError('network', ANTHROPIC);
   if (!text) throw new ProviderError('parse', ANTHROPIC);
   return unfence(text);
 }

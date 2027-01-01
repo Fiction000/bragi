@@ -16,6 +16,7 @@ import { handleEditsApi, hasActiveEdits } from './edits.mjs';
 import { handleAskApi, hasActiveAsks } from './ask.mjs';
 import { atomicWrite, atomicWriteOnce } from './atomic.mjs';
 import { judgmentBrief } from './brief.mjs';
+import { invalidatePreparedContext } from './context-cache.mjs';
 import { createActivityLog } from './activity.mjs';
 import { checkOrigin, createDraft, duplicateDraft, isLatestVersion, originPath, placeDrafts, plainDrafts, renameDraft, reopen, serialized, signedSync, slugFor, syncWorkspace, titleFor, workspaceSignature, writeBack } from './plain.mjs';
 import { createStoreBridge, resolveStoreDir } from './store-bridge.mjs';
@@ -228,6 +229,7 @@ async function saveNow(runDir, target, state, baseRevision, suggestions, frontUp
   }
   const files = await draftFiles(runDir, target.id, { create: true });
   await writeState(files, state, nextFront, nextSuggestions);
+  invalidatePreparedContext(runDir, target.id);
   if (typeof onSaved === 'function') {
     await onSaved({
       files,
@@ -1252,8 +1254,8 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   const tracksRunWork = (method, apiPath) =>
     method !== 'GET' ||
     (apiPath.startsWith('/api/reviews/') && apiPath !== '/api/reviews/enabled' && apiPath !== '/api/reviews/sections') ||
-    (apiPath.startsWith('/api/edits/') && apiPath !== '/api/edits/enabled') ||
-    (apiPath.startsWith('/api/asks/') && apiPath !== '/api/asks/enabled');
+    (apiPath.startsWith('/api/edits/') && apiPath !== '/api/edits/enabled' && apiPath !== '/api/edits/prefetch') ||
+    (apiPath.startsWith('/api/asks/') && apiPath !== '/api/asks/enabled' && apiPath !== '/api/asks/prefetch');
   const runTracked = async (dir, method, apiPath, res, fn) => {
     if (!tracksRunWork(method, apiPath)) return fn();
     if (isRenaming(dir)) return response(res, 409, { error: 'Draft is being renamed', code: 'busy' });
@@ -1324,6 +1326,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     ledgerDir = path.resolve(done.root, done.settings.ledger);
     proposalsDir = path.join(done.root, done.settings.proposals);
     keyed.clear();
+    invalidatePreparedContext();
     missingFolder = null;
     // Opens only once the old SyncEngine and Store are shut (settled()): going back to the same place reuses its files.
     await runIndexForCurrent();

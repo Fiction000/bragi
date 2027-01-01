@@ -52,7 +52,8 @@ import SourceView from './source-view';
 import { createSourceSession, normalizeForTextarea, parseSourceEdit, type SourceSession } from './source-mode.mjs';
 import { acceptSuggestion, addSuggestion, adoptedAtSelection, createSuggestionPlugin, isViewOnly, locateQuote, openSuggestion, ProposalAdopted, ProposalQuote, proposalFreeDoc, rejectSuggestion, resetSuggestion, restoreSuggestions, serializeSuggestions, stripProposalMarks, suggestionKey, suggestionsFor } from './suggestions.mjs';
 import { backupKey, takeBackup } from './local-backup.mjs';
-import { cancelAgentRun, startAgentRun } from './agent-run';
+import { awaitAgentRun, cancelAgentRun, startAgentRun, waitWhileComposing } from './agent-run';
+import { createLookaheadController } from './prefetch';
 import ConfirmDialog from './confirm-dialog';
 import { ConflictBand, ConflictPanel } from './conflict-panel';
 import { resolveConflictBody, type ConflictResolution, type ConflictView } from './conflict-resolve.mjs';
@@ -466,11 +467,15 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   const [inlineError, setInlineError] = useState('');
   const [agentNotice, setAgentNotice] = useState<'inline' | 'ask' | null>(null);
   const [inlineBusy, setInlineBusy] = useState(false);
+  const [inlineStreamPreview, setInlineStreamPreview] = useState('');
   const inlineBusyRef = useRef(false);
   const inlineAbort = useRef<AbortController | undefined>(undefined);
   // The ⌘K request the agent is working on, so a cancel stops it on the server as well.
   const inlinePending = useRef<{ id: string; target: string } | null>(null);
   const editUrl = (id: string, target: string) => `${apiBase}/api/edits/${id}?target=${encodeURIComponent(target)}`;
+  const editStreamUrl = (id: string, target: string) => `${apiBase}/api/edits/${id}/stream?target=${encodeURIComponent(target)}`;
+  const lookaheadRef = useRef(createLookaheadController());
+  useEffect(() => () => lookaheadRef.current.dispose(), []);
   const stopInlineRun = () => {
     inlineGeneration.current++;
     inlineAbort.current?.abort();
@@ -978,18 +983,39 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     return promise;
   }, [apiBase]);
 
+  const selectionSnapshotOf = (ed: Editor, sel: Selection = ed.state.selection) => ({
+    doc: ed.state.doc,
+    from: sel.from,
+    to: sel.to,
+    isNode: sel instanceof NodeSelection,
+  });
+
+  // Local, $0 server prewarm (judgmentBrief + reviewSections + articleWindow); never calls any LLM API.
+  const warmLocalContext = (kind: 'edit' | 'ask', draftId: string, revision: string, focusText = '') => {
+    if (!draftId || !revision) return;
+    const focus = focusText.trim().slice(0, 80);
+    const key = `${kind}:${draftId}:${revision}:${focus}`;
+    const route = kind === 'ask'
+      ? `${apiBase}/api/asks/prefetch?target=${encodeURIComponent(draftId)}&revision=${encodeURIComponent(revision)}${focus ? `&focus=${encodeURIComponent(focus)}` : ''}`
+      : `${apiBase}/api/edits/prefetch?target=${encodeURIComponent(draftId)}&revision=${encodeURIComponent(revision)}`;
+    lookaheadRef.current.warmNow(key, signal => fetch(route, { signal }).then(() => {}));
+  };
+
   const openInlineRequestNow = (prefill = '') => {
     if (!editor || editor.isDestroyed || readonlyRef.current || reviewApplyBusyRef.current || composing.current || editor.view.composing || inlineBusyRef.current || sourceSessionRef.current) return;
     setAgentNotice(null);
-    const selected = requestTarget(editor.state, serializeSpan);
-    setInlineResult(undefined); setImageResult(undefined); setBriefCopy('');
+    const selected = lookaheadRef.current.getInlineTarget(selectionSnapshotOf(editor), () => requestTarget(editor.state, serializeSpan));
+    setInlineResult(undefined); setImageResult(undefined); setBriefCopy(''); setInlineStreamPreview('');
     setInlineRange(selected.kind === 'text' ? selected : undefined);
     setInlineMulti(selected.kind === 'multi' ? selected : undefined);
     setInlineImage(selected.kind === 'image' ? selected : undefined);
     setInlineError(selected.kind === 'error' ? selected.message : '');
     // A highlight from an earlier ⌘K must not outlive it, or the notice would anchor under the old selection.
     if (selected.kind === 'error') clearInlineTarget();
-    else editor.view.dispatch(editor.state.tr.setMeta(inlineTargetKey, { spans: selected.kind === 'multi' ? selected.spans.map(({ from, to }) => ({ from, to })) : selected.kind === 'image' ? [{ from: selected.pos, to: selected.pos + 1 }] : [{ from: selected.from, to: selected.to }] }));
+    else {
+      editor.view.dispatch(editor.state.tr.setMeta(inlineTargetKey, { spans: selected.kind === 'multi' ? selected.spans.map(({ from, to }) => ({ from, to })) : selected.kind === 'image' ? [{ from: selected.pos, to: selected.pos + 1 }] : [{ from: selected.from, to: selected.to }] }));
+      if (currentTarget.current && base.current) warmLocalContext('edit', currentTarget.current.id, base.current);
+    }
     setInlineRequestText(typeof prefill === 'string' ? prefill : '');
   };
   const openInlineRequest = (prefill = '') => {
@@ -1029,6 +1055,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     inlineAbort.current = undefined;
     inlineBusyRef.current = false;
     setInlineBusy(false);
+    setInlineStreamPreview('');
     setInlineRange(undefined);
     setInlineMulti(undefined);
     setInlineImage(undefined);
@@ -1100,8 +1127,10 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     // The finished screen shows no text, so a selection left from before Finish is never what is asked about.
     const finished = status.current.finish === 'finished';
     let pick: AskPick | null = null;
-    if (mode === 'auto') pick = finished ? null : askPick(pageSelection() ?? editor.state.selection);
-    else if (mode !== 'article') {
+    if (mode === 'auto') {
+      const sel = pageSelection() ?? editor.state.selection;
+      pick = finished ? null : lookaheadRef.current.getAskTarget(selectionSnapshotOf(editor, sel), () => askPick(sel));
+    } else if (mode !== 'article') {
       const controller = new AbortController();
       askOpening.current.abort = controller;
       const listed = await fetch(`${apiBase}/api/reviews/sections?target=${encodeURIComponent(draft.id)}`, { signal: controller.signal }).then(r => (r.ok ? r.json() : null)).catch(() => null);
@@ -1119,6 +1148,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     editor.view.dispatch(editor.state.tr.setMeta(askTargetKey, { spans: pick.spans, anchor: pick.anchor, image: pick.image }).setMeta('addToHistory', false));
     const shell = shellRef.current?.getBoundingClientRect(), header = document.querySelector('.top')?.getBoundingClientRect().bottom ?? 0;
     setAskTop(shell ? Math.max(0, Math.max(header, 0) + 16 - shell.top) : 0);
+    if (base.current) warmLocalContext('ask', draft.id, base.current, pick.target.quote);
     askRef.current.open(draft.id, pick.target);
   };
   // Turn into a request: ⌘K takes over, its target made afresh from the text the question was about, the question in its box, unsent.
@@ -1150,7 +1180,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     };
   }, [probeEditsEnabled, probeAskEnabled]);
   // Another draft, or a fresh load of this one: the card and its answer belong to the text it was asked about.
-  useEffect(() => { closeAsk(false); }, [target?.id]);
+  useEffect(() => { closeAsk(false); lookaheadRef.current.dispose(); }, [target?.id]);
   useEffect(() => { if (!asker.session) return; const bump = () => setResizeTick(n => n + 1); window.addEventListener('resize', bump); document.addEventListener('load', bump, true); return () => { window.removeEventListener('resize', bump); document.removeEventListener('load', bump, true); }; }, [asker.session !== null]);
   const openHeadings = () => {
     if (!editor || editor.isDestroyed || !currentTarget.current || status.current.finish === 'finished' || composing.current || editor.view.composing) return;
@@ -1274,6 +1304,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     const requestText = inlineRequestText.trim();
     const revision = base.current;
     setInlineBusy(true);
+    setInlineStreamPreview('');
     setInlineError('');
     try {
       const begun = await startAgentRun(`${apiBase}/api/edits`, { target: requestTarget, revision, quote: requestedRange.quote, occurrence: requestedRange.occurrence, context_before: requestedRange.context_before, context_after: requestedRange.context_after, request: requestText }, () => generation === inlineGeneration.current, id => editUrl(id, requestTarget));
@@ -1282,36 +1313,43 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       if (started.status === 409) throw new Error(t('inline.textChanged'));
       if (!started.ok) throw new Error(agentErrorText(session, t('inline.sendFailed'), { hasSettings: Boolean(agentSettings) }));
       inlinePending.current = { id: session.id, target: requestTarget };
-      for (let attempt = 0; attempt < 60; attempt++) {
-        await new Promise(resolve => setTimeout(resolve, 700));
-        if (generation !== inlineGeneration.current) return;
-        const response = await fetch(editUrl(session.id, requestTarget), { signal: controller.signal });
-        if (generation !== inlineGeneration.current) return;
-        if (!response.ok) throw new Error(agentErrorText(await response.json().catch(() => ({})), t('inline.resultFailed'), { hasSettings: Boolean(agentSettings) }));
-        const result = await response.json();
-        if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(agentErrorText(result, t('inline.failed'), { hasSettings: Boolean(agentSettings) }));
-        if (result.status !== 'completed') continue;
-        if (editor.isDestroyed || currentTarget.current?.id !== requestTarget) return;
-        if (readonlyRef.current || reviewApplyBusyRef.current) throw new Error(t('inline.cannotWhileEditing'));
-        if (composing.current || editor.view.composing) continue;
-        const range = locateInlineQuote(editor.state.doc, requestedRange.quote, requestedRange.occurrence, requestedRange.context_before, requestedRange.context_after);
-        if (!range || editor.state.doc.textBetween(range.from, range.to, '') !== requestedRange.quote) throw new StaleInline(t('inline.sentenceEdited'));
-        const kind = inlineAnswer([requestedRange.quote], [result.replacement]);
-        if (kind !== 'rewrite') {
-          setInlineResult({ kind, request: requestText, rationale: result.rationale, content: [], rows: kind === 'delete' ? [{ id: 0, segments: [{ type: 'del', text: requestedRange.quote }] }] : [] });
-          return;
-        }
-        const id = randomUUID();
-        addSuggestion(editor, { id, origin: 'inline', request: requestText, base_revision: base.current, ...range, quote: requestedRange.quote, replacement: result.replacement, rationale: result.rationale, author: 'Agent', status: 'pending', created_at: new Date().toISOString(), ...(session.judgments > 0 ? { judgments: session.judgments } : {}) });
-        setFocusedSuggestion(id);
-        setInlineRange(undefined);
-        setInlineRequestText('');
-        setInlineError('');
-        editor.view.dispatch(collapseOver(editor.state.tr, range.from, range.to).setMeta(inlineTargetKey, { clear: true }));
-        editor.commands.focus();
+      const outcome = await awaitAgentRun({
+        streamUrl: editStreamUrl(session.id, requestTarget),
+        pollUrl: editUrl(session.id, requestTarget),
+        streaming: session.streaming === true,
+        signal: controller.signal,
+        stillMine: () => generation === inlineGeneration.current,
+        pollMs: 700,
+        maxPolls: 60,
+        onChunk: chunk => {
+          if (generation === inlineGeneration.current && typeof chunk.preview === 'string' && chunk.preview) setInlineStreamPreview(chunk.preview);
+        },
+      });
+      if (!outcome || generation !== inlineGeneration.current) return;
+      if (outcome.timedOut) throw new Error(t('inline.timedOut'));
+      if (!outcome.ok) throw new Error(agentErrorText(outcome.result, t('inline.resultFailed'), { hasSettings: Boolean(agentSettings) }));
+      const result = outcome.result;
+      if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(agentErrorText(result, t('inline.failed'), { hasSettings: Boolean(agentSettings) }));
+      if (result.status !== 'completed') throw new Error(t('inline.failed'));
+      const ready = await waitWhileComposing(() => composing.current || editor.view.composing, controller.signal);
+      if (!ready || generation !== inlineGeneration.current || editor.isDestroyed || currentTarget.current?.id !== requestTarget) return;
+      if (readonlyRef.current || reviewApplyBusyRef.current) throw new Error(t('inline.cannotWhileEditing'));
+      const range = locateInlineQuote(editor.state.doc, requestedRange.quote, requestedRange.occurrence, requestedRange.context_before, requestedRange.context_after);
+      if (!range || editor.state.doc.textBetween(range.from, range.to, '') !== requestedRange.quote) throw new StaleInline(t('inline.sentenceEdited'));
+      const kind = inlineAnswer([requestedRange.quote], [result.replacement]);
+      if (kind !== 'rewrite') {
+        setInlineResult({ kind, request: requestText, rationale: result.rationale, content: [], rows: kind === 'delete' ? [{ id: 0, segments: [{ type: 'del', text: requestedRange.quote }] }] : [] });
         return;
       }
-      throw new Error(t('inline.timedOut'));
+      const id = randomUUID();
+      addSuggestion(editor, { id, origin: 'inline', request: requestText, base_revision: base.current, ...range, quote: requestedRange.quote, replacement: result.replacement, rationale: result.rationale, author: 'Agent', status: 'pending', created_at: new Date().toISOString(), ...(session.judgments > 0 ? { judgments: session.judgments } : {}) });
+      setFocusedSuggestion(id);
+      setInlineRange(undefined);
+      setInlineRequestText('');
+      setInlineError('');
+      editor.view.dispatch(collapseOver(editor.state.tr, range.from, range.to).setMeta(inlineTargetKey, { clear: true }));
+      editor.commands.focus();
+      return;
     } catch (error) {
       if (generation === inlineGeneration.current && error instanceof StaleInline) dropStaleInline();
       if (generation === inlineGeneration.current && !(error instanceof DOMException && error.name === 'AbortError')) setInlineError(error instanceof Error ? error.message : t('inline.failed'));
@@ -1321,6 +1359,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
         inlinePending.current = null;
         inlineBusyRef.current = false;
         setInlineBusy(false);
+        setInlineStreamPreview('');
       }
     }
   };
@@ -1335,6 +1374,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     const requestText = inlineRequestText.trim();
     const revision = base.current;
     setInlineBusy(true);
+    setInlineStreamPreview('');
     setInlineError('');
     try {
       const begun = await startAgentRun(`${apiBase}/api/edits`, { target: requestTarget, revision, spans: requested.spans.map(span => span.markdown), request: requestText }, () => generation === inlineGeneration.current, id => editUrl(id, requestTarget));
@@ -1343,28 +1383,35 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       if (started.status === 409) throw new Error(t('inline.textChanged'));
       if (!started.ok) throw new Error(agentErrorText(session, t('inline.sendFailed'), { hasSettings: Boolean(agentSettings) }));
       inlinePending.current = { id: session.id, target: requestTarget };
-      for (let attempt = 0; attempt < 60; attempt++) {
-        await new Promise(resolve => setTimeout(resolve, 700));
-        if (generation !== inlineGeneration.current) return;
-        const response = await fetch(editUrl(session.id, requestTarget), { signal: controller.signal });
-        if (generation !== inlineGeneration.current) return;
-        if (!response.ok) throw new Error(agentErrorText(await response.json().catch(() => ({})), t('inline.resultFailed'), { hasSettings: Boolean(agentSettings) }));
-        const result = await response.json();
-        if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(agentErrorText(result, t('inline.failed'), { hasSettings: Boolean(agentSettings) }));
-        if (result.status !== 'completed') continue;
-        if (editor.isDestroyed || currentTarget.current?.id !== requestTarget) return;
-        if (readonlyRef.current || reviewApplyBusyRef.current) throw new Error(t('inline.cannotWhileEditing'));
-        if (composing.current || editor.view.composing) continue;
-        const texts: string[] = Array.isArray(result.spans) && result.spans.length === requested.spans.length ? result.spans.map((item: { replacement: string }) => item.replacement) : [];
-        const replacements = texts.map(text => text === '' ? null : parseReplacementContent(editor.markdown!, editor.schema, text));
-        if (!texts.length || replacements.some((content, index) => !content && texts[index] !== '')) throw new Error(t('inline.multiInvalid'));
-        const live = liveSpans();
-        if (!live || 'error' in buildMultiTransaction(editor.state, live, replacements, serializeSpan)) throw new StaleInline(t('inline.sentenceEdited'));
-        const kind = inlineAnswer(requested.spans.map(span => span.markdown), texts);
-        setInlineResult({ kind, request: requestText, rationale: result.rationale, content: replacements, texts, rows: kind === 'advice' ? [] : requested.spans.map((span, id) => ({ id, segments: compactSegments(charDiff(span.markdown, texts[id])) })) });
-        return;
-      }
-      throw new Error(t('inline.timedOut'));
+      const outcome = await awaitAgentRun({
+        streamUrl: editStreamUrl(session.id, requestTarget),
+        pollUrl: editUrl(session.id, requestTarget),
+        streaming: session.streaming === true,
+        signal: controller.signal,
+        stillMine: () => generation === inlineGeneration.current,
+        pollMs: 700,
+        maxPolls: 60,
+        onChunk: chunk => {
+          if (generation === inlineGeneration.current && typeof chunk.preview === 'string' && chunk.preview) setInlineStreamPreview(chunk.preview);
+        },
+      });
+      if (!outcome || generation !== inlineGeneration.current) return;
+      if (outcome.timedOut) throw new Error(t('inline.timedOut'));
+      if (!outcome.ok) throw new Error(agentErrorText(outcome.result, t('inline.resultFailed'), { hasSettings: Boolean(agentSettings) }));
+      const result = outcome.result;
+      if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(agentErrorText(result, t('inline.failed'), { hasSettings: Boolean(agentSettings) }));
+      if (result.status !== 'completed') throw new Error(t('inline.failed'));
+      const ready = await waitWhileComposing(() => composing.current || editor.view.composing, controller.signal);
+      if (!ready || generation !== inlineGeneration.current || editor.isDestroyed || currentTarget.current?.id !== requestTarget) return;
+      if (readonlyRef.current || reviewApplyBusyRef.current) throw new Error(t('inline.cannotWhileEditing'));
+      const texts: string[] = Array.isArray(result.spans) && result.spans.length === requested.spans.length ? result.spans.map((item: { replacement: string }) => item.replacement) : [];
+      const replacements = texts.map(text => text === '' ? null : parseReplacementContent(editor.markdown!, editor.schema, text));
+      if (!texts.length || replacements.some((content, index) => !content && texts[index] !== '')) throw new Error(t('inline.multiInvalid'));
+      const live = liveSpans();
+      if (!live || 'error' in buildMultiTransaction(editor.state, live, replacements, serializeSpan)) throw new StaleInline(t('inline.sentenceEdited'));
+      const kind = inlineAnswer(requested.spans.map(span => span.markdown), texts);
+      setInlineResult({ kind, request: requestText, rationale: result.rationale, content: replacements, texts, rows: kind === 'advice' ? [] : requested.spans.map((span, id) => ({ id, segments: compactSegments(charDiff(span.markdown, texts[id])) })) });
+      return;
     } catch (error) {
       if (generation === inlineGeneration.current && error instanceof StaleInline) dropStaleInline();
       if (generation === inlineGeneration.current && !(error instanceof DOMException && error.name === 'AbortError')) setInlineError(error instanceof Error ? error.message : t('inline.failed'));
@@ -1374,6 +1421,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
         inlinePending.current = null;
         inlineBusyRef.current = false;
         setInlineBusy(false);
+        setInlineStreamPreview('');
       }
     }
   };
@@ -1387,6 +1435,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     const requested = inlineImage;
     const requestText = inlineRequestText.trim();
     setInlineBusy(true);
+    setInlineStreamPreview('');
     setInlineError('');
     try {
       if (liveImagePos(requested) === null) throw new StaleInline(t('inline.imageChanged'));
@@ -1401,23 +1450,30 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       if (started.status === 409) throw new Error(t('inline.textChanged'));
       if (!started.ok) throw new Error(agentErrorText(session, t('inline.sendFailed'), { hasSettings: Boolean(agentSettings) }));
       inlinePending.current = { id: session.id, target: requestTarget };
-      for (let attempt = 0; attempt < 60; attempt++) {
-        await new Promise(resolve => setTimeout(resolve, 700));
-        if (generation !== inlineGeneration.current) return;
-        const response = await fetch(editUrl(session.id, requestTarget), { signal: controller.signal });
-        if (generation !== inlineGeneration.current) return;
-        if (!response.ok) throw new Error(agentErrorText(await response.json().catch(() => ({})), t('inline.resultFailed'), { hasSettings: Boolean(agentSettings) }));
-        const result = await response.json();
-        if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(agentErrorText(result, t('inline.failed'), { hasSettings: Boolean(agentSettings) }));
-        if (result.status !== 'completed') continue;
-        if (editor.isDestroyed || currentTarget.current?.id !== requestTarget) return;
-        if (readonlyRef.current || reviewApplyBusyRef.current) throw new Error(t('inline.cannotWhileEditing'));
-        if (composing.current || editor.view.composing) continue;
-        if ((result.action === 'update' || result.action === 'remove') && liveImagePos(requested) === null) throw new StaleInline(t('inline.imageChanged'));
-        setImageResult({ action: result.action, alt: result.alt, title: result.title, brief: result.brief, rationale: result.rationale ?? '', imageAttached: result.imageAttached === true, request: requestText });
-        return;
-      }
-      throw new Error(t('inline.timedOut'));
+      const outcome = await awaitAgentRun({
+        streamUrl: editStreamUrl(session.id, requestTarget),
+        pollUrl: editUrl(session.id, requestTarget),
+        streaming: session.streaming === true,
+        signal: controller.signal,
+        stillMine: () => generation === inlineGeneration.current,
+        pollMs: 700,
+        maxPolls: 60,
+        onChunk: chunk => {
+          if (generation === inlineGeneration.current && typeof chunk.preview === 'string' && chunk.preview) setInlineStreamPreview(chunk.preview);
+        },
+      });
+      if (!outcome || generation !== inlineGeneration.current) return;
+      if (outcome.timedOut) throw new Error(t('inline.timedOut'));
+      if (!outcome.ok) throw new Error(agentErrorText(outcome.result, t('inline.resultFailed'), { hasSettings: Boolean(agentSettings) }));
+      const result = outcome.result;
+      if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(agentErrorText(result, t('inline.failed'), { hasSettings: Boolean(agentSettings) }));
+      if (result.status !== 'completed') throw new Error(t('inline.failed'));
+      const ready = await waitWhileComposing(() => composing.current || editor.view.composing, controller.signal);
+      if (!ready || generation !== inlineGeneration.current || editor.isDestroyed || currentTarget.current?.id !== requestTarget) return;
+      if (readonlyRef.current || reviewApplyBusyRef.current) throw new Error(t('inline.cannotWhileEditing'));
+      if ((result.action === 'update' || result.action === 'remove') && liveImagePos(requested) === null) throw new StaleInline(t('inline.imageChanged'));
+      setImageResult({ action: result.action, alt: result.alt, title: result.title, brief: result.brief, rationale: result.rationale ?? '', imageAttached: result.imageAttached === true, request: requestText });
+      return;
     } catch (error) {
       if (generation === inlineGeneration.current && error instanceof StaleInline) dropStaleInline();
       if (generation === inlineGeneration.current && !(error instanceof DOMException && error.name === 'AbortError')) setInlineError(error instanceof Error ? error.message : t('inline.failed'));
@@ -1427,6 +1483,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
         inlinePending.current = null;
         inlineBusyRef.current = false;
         setInlineBusy(false);
+        setInlineStreamPreview('');
       }
     }
   };
@@ -1995,7 +2052,48 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     return () => { dom.removeEventListener('pointerdown', placed); dom.removeEventListener('keydown', placed); };
   }, [editor]);
   useEffect(() => { placedRef.current = false; }, [draftGen]);
-  useEffect(() => { if (!editor) return; const f = () => setFocusTick(t => t + 1); editor.on('focus', f); editor.on('blur', f); editor.on('selectionUpdate', f); return () => { editor.off('focus', f); editor.off('blur', f); editor.off('selectionUpdate', f); }; }, [editor]);
+  useEffect(() => {
+    if (!editor) return;
+    const f = () => setFocusTick(t => t + 1);
+    const onDocUpdate = () => { lookaheadRef.current.invalidate({ docChanged: true }); };
+    const onSelectionUpdate = () => {
+      f();
+      const draftId = currentTarget.current?.id;
+      const revision = base.current;
+      if (!draftId || !revision || !editor.isFocused || composing.current || editor.view.composing || readonlyRef.current || status.current.finish === 'finished') {
+        lookaheadRef.current.invalidate();
+        return;
+      }
+      const canEdit = editsEnabledRef.current === true;
+      const canAsk = askEnabledRef.current === true;
+      if (!canEdit && !canAsk) return;
+      const snapshot = selectionSnapshotOf(editor);
+      const { from, to } = editor.state.selection;
+      const focus = to > from ? editor.state.doc.textBetween(from, Math.min(to, from + 80), ' ', ' ').trim().slice(0, 80) : '';
+      const kind = canAsk ? 'ask' : 'edit';
+      const warmKey = `${kind}:${draftId}:${revision}:${focus}`;
+      const route = kind === 'ask'
+        ? `${apiBase}/api/asks/prefetch?target=${encodeURIComponent(draftId)}&revision=${encodeURIComponent(revision)}${focus ? `&focus=${encodeURIComponent(focus)}` : ''}`
+        : `${apiBase}/api/edits/prefetch?target=${encodeURIComponent(draftId)}&revision=${encodeURIComponent(revision)}`;
+      lookaheadRef.current.scheduleSelection(snapshot, {
+        computeInline: canEdit ? () => requestTarget(editor.state, serializeSpan) : undefined,
+        computeAsk: canAsk ? () => askPick(editor.state.selection) : undefined,
+        warmKey,
+        warm: signal => fetch(route, { signal }).then(() => {}),
+      });
+    };
+    editor.on('focus', f);
+    editor.on('blur', f);
+    editor.on('selectionUpdate', onSelectionUpdate);
+    editor.on('update', onDocUpdate);
+    return () => {
+      editor.off('focus', f);
+      editor.off('blur', f);
+      editor.off('selectionUpdate', onSelectionUpdate);
+      editor.off('update', onDocUpdate);
+      lookaheadRef.current.invalidate();
+    };
+  }, [editor, apiBase]);
   const caretBlock = editor && !editor.isDestroyed && editor.isFocused ? editor.state.selection.$from.index(0) : -1;
 
   useEffect(() => { const onResize = () => { if (window.innerWidth > 900 && sheet !== 'none' && sheet !== 'search' && sheet !== 'headings') { setSheet('none'); setExpanded(false); } }; window.addEventListener('resize', onResize); return () => window.removeEventListener('resize', onResize); }, [sheet]);
@@ -2424,7 +2522,10 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
           {inlineResult.rationale.trim() && <p className="inline-rationale" data-testid="inline-rationale">{inlineResult.rationale}</p>}</>
           : (inlineRange || inlineMulti || inlineImage) && <label>{t('inline.label')}<input autoFocus value={inlineRequestText} onChange={event => setInlineRequestText(event.target.value)} onCompositionStart={() => { inlineComposing.current = true; }} onCompositionEnd={() => { setTimeout(() => { inlineComposing.current = false; }, 50); }} onKeyDown={event => { if (event.key === 'Enter' && (inlineComposing.current || event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }} placeholder={t(inlineImage ? 'inline.imagePlaceholder' : 'inline.placeholder')} disabled={inlineBusy} /></label>}
         {inlineError && <p className="inline-request-error" role="alert">{inlineError}</p>}
-        {inlineBusy && <p role="status" className="inline-busy"><ThreeStrings animated height={12} />{t('inline.busy')}</p>}
+        {inlineBusy && <>
+          {inlineStreamPreview && <p className="inline-stream-preview" data-testid="inline-stream-preview" aria-live="polite">{inlineStreamPreview}</p>}
+          <p role="status" className="inline-busy"><ThreeStrings animated height={12} />{t('inline.busy')}</p>
+        </>}
         {imageResult ? <div className="inline-actions">{imageResult.action === 'update' || imageResult.action === 'remove'
             ? <><button type="button" className="btn-secondary" onClick={acceptImageResult}>{t(imageResult.action === 'remove' ? 'inline.imageAcceptRemove' : 'action.accept')}</button><button type="button" className="btn-quiet" onClick={cancelInlineRequest}>{t('inline.skip')}</button></>
             : <>{imageResult.action === 'brief' && imageResult.brief && <button type="button" className="btn-secondary" onClick={() => copyBrief(imageResult.brief!)}>{t('inline.imageCopyBrief')}</button>}<button type="button" className={imageResult.action === 'brief' && imageResult.brief ? 'btn-quiet' : 'btn-secondary'} onClick={cancelInlineRequest}>{t('action.close')}</button></>}

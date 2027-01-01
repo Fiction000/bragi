@@ -14,7 +14,7 @@ export interface ProviderCapabilities {
   /** native: the contract's JSON Schema can be handed to the API or CLI. The parsers check the answer either way (I8). */
   structuredJson: 'native' | 'prompt';
   vision: boolean;
-  streaming: false;
+  streaming: boolean;
   /** A run can be stopped through an AbortSignal (or the runs server's own stop). */
   abort: boolean;
   /** none: the model has no tools. sandboxed: tools, held read-only. unverified: Bragi cannot see what the other side runs. */
@@ -49,6 +49,8 @@ export interface AgentRequest {
   schema?: object;
   /** Cancels the call. The time limit is the adapter's own. */
   signal?: AbortSignal;
+  /** Optional streaming token callback when the provider supports streaming. */
+  onChunk?: (delta: string) => void;
 }
 export interface AgentResponse { text: string; usage?: { inputTokens?: number; outputTokens?: number } }
 
@@ -79,15 +81,22 @@ export interface StartRequest {
   conversationKey: string;
 }
 
-/** What the features call: background runs, polled. Every provider is run through this shape. */
+export type RunStreamEvent =
+  | { type: 'chunk'; delta: string; text: string }
+  | { type: 'done'; state: RunState };
+
+/** What the features call: background runs, polled or streamed. Every provider is run through this shape. */
 export interface Runs {
   name: string;
   provider: ProviderId;
   vision: boolean;
+  streaming?: boolean;
   start(request: StartRequest): Promise<{ runId: string; status: RunStatus }>;
   get(runId: string): Promise<RunState>;
   /** Stops a run: its CLI process tree is ended, its HTTP request aborted. A run already over is left as it is. */
   cancel(runId: string): Promise<RunState>;
+  /** Subscribes to live token chunks and terminal state when the provider streams in-process. */
+  subscribe?(runId: string, listener: (event: RunStreamEvent) => void): () => void;
   /** A live stream, where the provider has one; without it the client polls get(). */
   events?(runId: string, lastEventId: string | undefined, res: import('node:http').ServerResponse): Promise<{ status: number }>;
 }

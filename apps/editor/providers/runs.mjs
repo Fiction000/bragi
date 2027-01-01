@@ -23,7 +23,7 @@ const OVER = ['failed', 'cancelled', 'interrupted', 'discarded'];
  * between calls. Runs live in this process only: after a restart get() answers `interrupted`, which the review offers to retry.
  * @returns {import('./types.d.ts').Runs}
  */
-export function oneShotProvider(name, complete, { now = () => Date.now(), vision = false, provider = complete.provider } = {}) {
+export function oneShotProvider(name, complete, { now = () => Date.now(), vision = false, provider = complete.provider, streaming = false } = {}) {
   const runs = new Map(), byKey = new Map(), conversations = new Map();
   const prune = () => {
     const cutoff = now() - RUN_TTL;
@@ -31,10 +31,16 @@ export function oneShotProvider(name, complete, { now = () => Date.now(), vision
     for (const [key, turns] of conversations) if (turns.at < cutoff) conversations.delete(key);
   };
   const state = (runId, run) => ({ run_id: runId, status: run.status, ...(run.status === 'completed' ? { output: run.output } : {}), ...run.failure });
+  const emit = (run, event) => {
+    for (const listener of [...run.listeners]) {
+      try { listener(event); } catch { /* a listener error never disrupts the run */ }
+    }
+  };
   return {
     name,
     provider,
     vision,
+    streaming: Boolean(streaming),
     async start({ input, images = [], idempotencyKey, conversationKey }) {
       prune();
       const existing = byKey.get(idempotencyKey);
@@ -50,18 +56,27 @@ export function oneShotProvider(name, complete, { now = () => Date.now(), vision
         ? `${kept.join('\n')}\n\nThe earlier turns of this conversation are above. Answer the new request below.\n\n${input}`
         : input;
       const controller = new AbortController();
-      const run = { key: idempotencyKey, status: 'running', output: null, at: now(), controller };
+      const run = { key: idempotencyKey, status: 'running', output: null, partial: '', at: now(), controller, listeners: new Set() };
       runs.set(runId, run); byKey.set(idempotencyKey, runId);
-      Promise.resolve().then(() => complete(prompt, { ...(vision && images.length ? { images } : {}), signal: controller.signal })).then(output => {
+      const onChunk = streaming ? delta => {
+        if (run.status !== 'running' || typeof delta !== 'string' || !delta) return;
+        run.partial += delta;
+        emit(run, { type: 'chunk', delta, text: run.partial });
+      } : undefined;
+      Promise.resolve().then(() => complete(prompt, { ...(vision && images.length ? { images } : {}), ...(onChunk ? { onChunk } : {}), signal: controller.signal })).then(output => {
         // A cancelled run stays cancelled, and its late answer joins no conversation.
         if (run.status !== 'running') return;
         run.status = 'completed'; run.output = String(output ?? '');
         history.push({ input, output: run.output }); history.at = now();
         if (history.length > MAX_TURNS) history.splice(0, history.length - MAX_TURNS);
         conversations.set(conversationKey, history);
+        emit(run, { type: 'done', state: state(runId, run) });
+        run.listeners.clear();
       }, error => {
         if (run.status !== 'running') return;
         run.status = 'failed'; run.failure = failureFields(error, provider);
+        emit(run, { type: 'done', state: state(runId, run) });
+        run.listeners.clear();
       });
       return { runId, status: 'running' };
     },
@@ -76,9 +91,27 @@ export function oneShotProvider(name, complete, { now = () => Date.now(), vision
         run.status = 'cancelled';
         run.failure = failureFields(new ProviderError('cancelled', provider), provider);
         run.controller.abort();
+        emit(run, { type: 'done', state: state(runId, run) });
+        run.listeners.clear();
       }
       return state(runId, run);
     },
+    ...(streaming ? {
+      subscribe(runId, listener) {
+        const run = runs.get(runId);
+        if (!run) {
+          listener({ type: 'done', state: { run_id: runId, status: 'interrupted' } });
+          return () => {};
+        }
+        if (run.status !== 'running') {
+          listener({ type: 'done', state: state(runId, run) });
+          return () => {};
+        }
+        run.listeners.add(listener);
+        if (run.partial) listener({ type: 'chunk', delta: run.partial, text: run.partial });
+        return () => { run.listeners.delete(listener); };
+      },
+    } : {}),
   };
 }
 

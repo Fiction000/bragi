@@ -13,7 +13,7 @@ import { agentFailureText, type AgentFailure } from './agent-error';
 import type { RequestImage } from './inline-request.mjs';
 import { ThreeStrings } from './brand-mark';
 import { t, type MessageKey } from './i18n';
-import { cancelAgentRun, startAgentRun } from './agent-run';
+import { awaitAgentRun, cancelAgentRun, startAgentRun } from './agent-run';
 import './ask.css';
 
 export type AskScope =
@@ -23,7 +23,7 @@ export type AskScope =
   | { kind: 'article' };
 /** What a card asks about: the scope sent to the server, and what the card shows of it. */
 export type AskTarget = { scope: AskScope; quote: string; heading: string };
-type Turn = { question: string; status: 'waiting' | 'answered' | 'failed'; answer?: string; error?: string; stale?: boolean; imageAttached?: boolean; startedAt: number };
+type Turn = { question: string; status: 'waiting' | 'answered' | 'failed'; answer?: string; streamingAnswer?: string; error?: string; stale?: boolean; imageAttached?: boolean; startedAt: number };
 export type AskSession = { draftId: string; target: AskTarget; turns: Turn[]; thread?: string; input: string };
 
 // ---- The target in the text ---------------------------------------------------------------------------------------
@@ -83,6 +83,7 @@ export function useAsk(apiBase: string) {
   const live = useRef(session); live.current = session;
   const pending = useRef<{ id: string; draftId: string } | null>(null);
   const askUrl = (id: string, draftId: string) => `${apiBase}/api/asks/${id}?target=${encodeURIComponent(draftId)}`;
+  const askStreamUrl = (id: string, draftId: string) => `${apiBase}/api/asks/${id}/stream?target=${encodeURIComponent(draftId)}`;
   const stopWaiting = () => {
     generation.current++; abort.current?.abort(); abort.current = undefined;
     const asked = pending.current;
@@ -115,19 +116,25 @@ export function useAsk(apiBase: string) {
       if (!started.ok) throw new AskFailure(agentFailureText(opened) ?? t('ask.sendFailed'));
       update({}, { thread: opened.thread });
       pending.current = { id: opened.id, draftId };
-      for (let attempt = 0; attempt < MAX_POLLS; attempt++) {
-        await new Promise(resolve => setTimeout(resolve, POLL_MS));
-        if (generation.current !== mine) return;
-        const response = await fetch(askUrl(opened.id, draftId), { signal: controller.signal });
-        if (generation.current !== mine) return;
-        const result = await response.json().catch(() => ({}));
-        if (generation.current !== mine) return;
-        if (!response.ok || result.status === 'failed') throw new AskFailure(failure(result));
-        if (result.status !== 'completed') continue;
-        update({ status: 'answered', answer: result.answer, stale: result.stale === true, imageAttached: result.imageAttached }, { thread: result.thread ?? opened.thread });
-        return;
-      }
-      throw new AskFailure(t('ask.timedOut'));
+      const outcome = await awaitAgentRun({
+        streamUrl: askStreamUrl(opened.id, draftId),
+        pollUrl: askUrl(opened.id, draftId),
+        streaming: opened.streaming === true,
+        signal: controller.signal,
+        stillMine: () => generation.current === mine,
+        pollMs: POLL_MS,
+        maxPolls: MAX_POLLS,
+        onChunk: chunk => {
+          if (typeof chunk.preview === 'string' && chunk.preview) update({ streamingAnswer: chunk.preview });
+        },
+      });
+      if (!outcome || generation.current !== mine) return;
+      if (outcome.timedOut) throw new AskFailure(t('ask.timedOut'));
+      const { result } = outcome;
+      if (!outcome.ok || result.status === 'failed') throw new AskFailure(failure(result));
+      if (result.status !== 'completed') throw new AskFailure(failure(result));
+      update({ status: 'answered', answer: result.answer, streamingAnswer: undefined, stale: result.stale === true, imageAttached: result.imageAttached }, { thread: result.thread ?? opened.thread });
+      return;
     } catch (error) {
       if (generation.current !== mine || (error instanceof DOMException && error.name === 'AbortError')) return;
       update({ status: 'failed', error: error instanceof AskFailure ? error.message : t('ask.failed') });
@@ -254,7 +261,10 @@ export function AskCard({ session, apiBase, layout, style, targetChanged, canReq
           <AnswerView markdown={turn.answer ?? ''} />
         </>}
         {turn.status === 'failed' && <p className="ask-error" role="alert">{turn.error}</p>}
-        {turn.status === 'waiting' && <p className="ask-busy" role="status"><ThreeStrings animated height={12} /><span>{t('ask.busy')}</span><Elapsed since={turn.startedAt} /><button type="button" className="btn-quiet ask-stop" onClick={onStop}>{t('ask.stop')}</button></p>}
+        {turn.status === 'waiting' && <>
+          {turn.streamingAnswer && <div className="ask-streaming" data-testid="ask-streaming" aria-live="polite">{withoutPictures(turn.streamingAnswer)}</div>}
+          <p className="ask-busy" role="status"><ThreeStrings animated height={12} /><span>{t('ask.busy')}</span><Elapsed since={turn.startedAt} /><button type="button" className="btn-quiet ask-stop" onClick={onStop}>{t('ask.stop')}</button></p>
+        </>}
       </li>)}
     </ol>}
     {unseen && <p className="ask-note" data-testid="ask-image-unseen">{t('ask.imageUnseen')}</p>}

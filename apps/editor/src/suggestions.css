@@ -341,6 +341,15 @@
   color: var(--ink-muted);
 }
 
+.inline-stream-preview {
+  margin: var(--space-1) 0 0;
+  color: var(--ink-muted);
+  font: var(--text-read)/1.7 var(--font-serif);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
 /* ⌘K on an image: the picture and its current words stand where the quote would. */
 .writer-image.inline-target {
   background: transparent;

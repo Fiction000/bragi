@@ -85,9 +85,9 @@ test('images: data: PNG is extracted and linked; SVG, remote images and attachme
 });
 
 test('characters: NBSP becomes a space, zero-width characters go; the hashes cover the raw HTML, the Markdown and its normal form', () => {
-  const r = convert('<div>a&nbsp;b c​d‌e‍f﻿g &amp; &lt;tag&gt; &#x1F600; &#39;</div>');
+  const r = convert('<div>a&nbsp;b c\u200bd\u200ce\u200df\ufeffg &amp; &lt;tag&gt; &#x1F600; &#39;</div>');
   assert.equal(bodyOf(r.markdown), "a b cdefg & \\<tag> 😀 '\n");
-  assert.equal(r.rawHash, sha256Hex('<div>a&nbsp;b c​d‌e‍f﻿g &amp; &lt;tag&gt; &#x1F600; &#39;</div>'));
+  assert.equal(r.rawHash, sha256Hex('<div>a&nbsp;b c\u200bd\u200ce\u200df\ufeffg &amp; &lt;tag&gt; &#x1F600; &#39;</div>'));
   assert.equal(r.markdownHash, sha256Hex(r.markdown));
 
   const nfd = convert('<div>が</div>'), nfc = convert('<div>が</div>');

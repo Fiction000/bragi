@@ -23,7 +23,7 @@ test('findPlaceholderMarks: each 〔…〕 once, in order, never across lines', 
 });
 
 test('extractIndexedFields: BOM, CRLF and frontmatter are read without changing what the list shows', () => {
-  const f = extractIndexedFields(enc('﻿---\r\ntitle: "Quoted: title"\r\nguid: G\r\n---\r\n\r\n# H1\r\n\r\n> quoted *line*\r\n- item [[Target|label]]\r\n'), 'dir/x.md', 'thymer');
+  const f = extractIndexedFields(enc('\ufeff---\r\ntitle: "Quoted: title"\r\nguid: G\r\n---\r\n\r\n# H1\r\n\r\n> quoted *line*\r\n- item [[Target|label]]\r\n'), 'dir/x.md', 'thymer');
   assert.equal(f.title, 'Quoted: title');
   assert.equal(f.external_id, 'G');
   assert.equal(f.encoding.bom, true);

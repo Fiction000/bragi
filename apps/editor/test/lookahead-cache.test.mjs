@@ -12,7 +12,7 @@ import { clearBriefCache, createBriefCache, judgmentBrief } from '../brief.mjs';
 import { createContextCache } from '../context-cache.mjs';
 import { articleWindow } from '../ask.mjs';
 import { createEditorServer } from '../server.mjs';
-import { createSecretStore, useSecrets } from '../secrets.mjs';
+import { createSecretStore, keychainBackend, useSecrets } from '../secrets.mjs';
 import { createLookaheadController, safeFocusSnippet } from '../src/prefetch.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -389,44 +389,81 @@ test('P2-1: safeFocusSnippet preserves surrogate pairs at 80-char boundary and n
   assert.doesNotThrow(() => encodeURIComponent(safeFocusSnippet(loneLow, 80)));
 });
 
-test('P2-3: cold /api/asks/prefetch and /api/edits/prefetch never touch secrets/Keychain CLI', async () => {
+test('P2-3: cold /api/{asks,edits}/prefetch and dashboard /r/<key>/api/{asks,edits}/prefetch never invoke Keychain security CLI', async () => {
   const saved = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
   for (const key of ENV_KEYS) delete process.env[key];
   process.env.BRAGI_AGENT = 'anthropic';
-  // Deliberately leave BRAGI_ANTHROPIC_API_KEY unset so resolveAgent() would call defaultSecrets().peek().
+  // Deliberately leave BRAGI_ANTHROPIC_API_KEY unset so resolveAgent()/resolveDistill() would invoke security CLI.
 
-  let peekCalls = 0;
+  let securityCalls = 0;
   useSecrets(createSecretStore({
-    backend: {
-      canPersist: async () => true,
-      peek() { peekCalls++; return null; },
-      get: async () => null,
-      set: async () => {},
-      remove: async () => {},
-    },
+    backend: keychainBackend({
+      runSync() { securityCalls++; return ''; },
+      run(_cmd, _args, _opts, cb) { securityCalls++; cb?.(null, ''); },
+    }),
   }));
 
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-prefetch-nokeychain-'));
-  const run = path.join(tmp, 'run');
+  const draftsRoot = path.join(tmp, 'drafts');
+  const run = path.join(draftsRoot, 'sample-article', 'v1');
+  const ledgerDir = path.join(tmp, 'ledger');
+  await mkdir(path.dirname(run), { recursive: true });
   await cp(fixture, run, { recursive: true });
-  const server = await createEditorServer({ run, port: 0, distill: null });
-  const origin = `http://127.0.0.1:${server.address().port}`;
+  await mkdir(ledgerDir, { recursive: true });
+  await createDecision(ledgerDir, {
+    id: 'D-2026-01-09-brief',
+    scope: 'global',
+    kind: 'phrasing',
+    status: 'active',
+    decided_by: 'author',
+    decided_at: '2026-01-09',
+    source: 'test',
+    body: 'Prefer crisp sentences.',
+  });
+
+  // 1. Direct single-run mode with ledgerDir and default distillation (distill omitted).
+  const directServer = await createEditorServer({ run, port: 0, ledgerDir });
+  const directOrigin = `http://127.0.0.1:${directServer.address().port}`;
+  // 2. Dashboard mode (/r/<key>/) with draftsRoot, ledgerDir, and default distillation (distill omitted).
+  const dashServer = await createEditorServer({ draftsRoot, port: 0, ledgerDir, github: null, taskNotesDir: null });
+  const dashOrigin = `http://127.0.0.1:${dashServer.address().port}`;
   try {
-    const target = (await (await fetch(`${origin}/api/targets`)).json())[0].id;
-    const draft = await (await fetch(`${origin}/api/drafts/${target}`)).json();
+    const directTarget = (await (await fetch(`${directOrigin}/api/targets`)).json())[0].id;
+    const directDraft = await (await fetch(`${directOrigin}/api/drafts/${directTarget}`)).json();
 
-    const askPref = await fetch(`${origin}/api/asks/prefetch?target=${target}&revision=${draft.revision}`);
-    assert.equal(askPref.status, 200);
-    assert.equal((await askPref.json()).warmed, true);
+    const directAskPref = await fetch(`${directOrigin}/api/asks/prefetch?target=${directTarget}&revision=${directDraft.revision}`);
+    assert.equal(directAskPref.status, 200);
+    assert.equal((await directAskPref.json()).warmed, true);
 
-    const editPref = await fetch(`${origin}/api/edits/prefetch?target=${target}&revision=${draft.revision}`);
-    assert.equal(editPref.status, 200);
-    assert.equal((await editPref.json()).warmed, true);
+    const directEditPref = await fetch(`${directOrigin}/api/edits/prefetch?target=${directTarget}&revision=${directDraft.revision}`);
+    assert.equal(directEditPref.status, 200);
+    assert.equal((await directEditPref.json()).warmed, true);
 
-    assert.equal(peekCalls, 0, 'prefetch routes must never invoke Keychain/secrets peek');
+    // Dashboard /r/<key>/ prefetch routes.
+    const dashBody = await (await fetch(`${dashOrigin}/api/dashboard`)).json();
+    const runKey = dashBody?.drafts?.[0]?.editorRuns?.[0]?.key;
+    assert.ok(typeof runKey === 'string' && runKey.length > 0, `expected scanned run key, got ${json(dashBody)}`);
+
+    const dashTarget = (await (await fetch(`${dashOrigin}/r/${runKey}/api/targets`)).json())[0].id;
+    const dashDraft = await (await fetch(`${dashOrigin}/r/${runKey}/api/drafts/${dashTarget}`)).json();
+
+    const dashAskPref = await fetch(`${dashOrigin}/r/${runKey}/api/asks/prefetch?target=${dashTarget}&revision=${dashDraft.revision}`);
+    assert.equal(dashAskPref.status, 200);
+    const dashAskJson = await dashAskPref.json();
+    assert.equal(dashAskJson.warmed, true);
+    assert.equal(dashAskJson.judgments, 1);
+
+    const dashEditPref = await fetch(`${dashOrigin}/r/${runKey}/api/edits/prefetch?target=${dashTarget}&revision=${dashDraft.revision}`);
+    assert.equal(dashEditPref.status, 200);
+    const dashEditJson = await dashEditPref.json();
+    assert.equal(dashEditJson.warmed, true);
+    assert.equal(dashEditJson.judgments, 1);
+
+    assert.equal(securityCalls, 0, 'neither direct nor dashboard /r/<key>/ prefetch routes may invoke Keychain security CLI');
   } finally {
     useSecrets(null);
-    await new Promise(resolve => server.close(resolve));
+    await new Promise(resolve => directServer.close(resolve));
+    await new Promise(resolve => dashServer.close(resolve));
     await rm(tmp, { recursive: true, force: true });
     for (const key of ENV_KEYS) if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
   }

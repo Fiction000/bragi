@@ -796,8 +796,9 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
     return response(res, 200, { decisions: brief.items ?? [], ...(reviewOptions.examples() && { examples: brief.examples ?? [], draft: reviewOptions.slug }) });
   }
   if (match[2] === 'judgments') {
-    const exercise = !reviewOptions.judgments && reviewOptions.exercise && lessonAgent((await readSource(target)).body, '');
-    const jo = exercise ? { ...reviewOptions.exercise, agent: exercise } : reviewOptions.judgments;
+    const resolvedJudgments = reviewOptions.judgments();
+    const exercise = !resolvedJudgments && reviewOptions.exercise && lessonAgent((await readSource(target)).body, '');
+    const jo = exercise ? { ...reviewOptions.exercise, agent: exercise } : resolvedJudgments;
     if (!jo) return req.method === 'GET' ? response(res, 200, { status: 'off' }) : response(res, 404, { error: 'Judgments are off' });
     if (req.method !== 'GET' && req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });
     if (req.method === 'POST') await readBody(req);
@@ -881,7 +882,7 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
         if (reviewOptions.github) Object.assign(writeBackResult.git, await pushState(reviewOptions.plainRoot, { env: reviewOptions.gitEnv }));
       }
       const exercise = reviewOptions.exercise && lessonAgent(sourceMarkdown, draft.state.markdown);
-      const jo = exercise ? { ...reviewOptions.exercise, agent: exercise } : reviewOptions.judgments;
+      const jo = exercise ? { ...reviewOptions.exercise, agent: exercise } : reviewOptions.judgments();
       // The finish is already saved; distilling is extra and must never turn it into an error.
       if (jo) await startDistill({ ...jo, runDir, target, draft: reviewOptions.slug, sourceMarkdown, finalMarkdown: draft.state.markdown, notes: draft.state.notes }).catch(error => console.error('judgments: could not start', error));
       // With the sidecar store the finish is a doc.finalized row of the outbox v2 (BRAGI_WEBHOOK_URL is its legacy_v1
@@ -1226,7 +1227,8 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     briefFor: target => judgmentBrief(ledgerDir, { draft: slugOf(runDir), medium: target.medium ?? null, mediumAliases }).catch(() => ({ count: 0, text: '' })),
     examples: () => Boolean(dashboard && ledgerDir),
     frontmatterSchema: () => frontmatterSchema(runDir),
-    judgments: judgmentsOptions(),
+    // Lazy so read-only lookahead prefetch routes never resolve the distiller or touch Keychain/secrets.
+    judgments: () => judgmentsOptions(),
     exercise: setup && plainRoot && ledgerDir ? judgmentContext() : null,
     proposalOptions: draftsRoot && ledgerDir ? { draftsRoot, ledgerDir, proposalsDir: proposalsDir ?? undefined, taskNotesDir: notesDir, draftsIndex, prRepos, github: gh } : null,
   });

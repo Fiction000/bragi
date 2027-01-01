@@ -123,7 +123,7 @@ function normalizeLists(el: El): void {
 
 // Markers for image links: replaced by the folder at the end, so the hash can be taken with a fixed one.
 const IMG_OPEN = '', IMG_CLOSE = '';
-const ZERO_WIDTH = /[​-‍﻿]/g;
+const ZERO_WIDTH = /[\u200b-\u200d\ufeff]/g;
 const cleanText = (s: string) => s.replace(/ /g, ' ').replace(ZERO_WIDTH, '');
 
 interface Ctx {

@@ -36,6 +36,9 @@ jobs:
             package-lock.json
             apps/desktop/package-lock.json
 
+      - name: Check invisible Unicode (GlassWorm / Trojan Source)
+        run: node scripts/check-invisible-unicode.mjs
+
       - name: Check manifest version alignment
         run: node scripts/check-release-version.mjs --manifests-only
 

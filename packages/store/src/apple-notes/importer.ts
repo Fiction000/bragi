@@ -42,7 +42,7 @@ const MAX_NAME_BYTES = 200;
  * a taken name gets `-2`, `-3`, ...
  */
 export function sanitizeImportFilename(title: string, dialectProfile: DialectProfile, taken: Iterable<string> = []): string {
-  let stem = title.normalize('NFC').replace(/[\u0000-\u001f\u007f-\u009f​-‍﻿]/g, ' ').replace(FORBIDDEN[dialectProfile], '-')
+  let stem = title.normalize('NFC').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200d\ufeff]/g, ' ').replace(FORBIDDEN[dialectProfile], '-')
     .replace(/\s+/g, ' ').trim().replace(/^[.\s]+|[.\s]+$/g, '');
   while (Buffer.byteLength(stem) > MAX_NAME_BYTES) stem = [...stem].slice(0, -1).join('').trimEnd();
   if (!stem) stem = 'Untitled';

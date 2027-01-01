@@ -504,7 +504,7 @@ test('PBT: threeWayBlockDiff never silently drops blocks on any side and respect
 
 // ---- Deterministic regression tests for counterexamples found by property tests -------------------------------------
 
-test('regression: htmlToMarkdown preserves newlines inside <pre><code> and <pre><br>', () => {
+test('regression: htmlToMarkdown preserves newlines (including 3+ consecutive newlines) inside <pre><code> and <pre><br>', () => {
   const fromCode = htmlToMarkdown(
     { name: 'CodeNote', htmlBody: '<div><pre><code>const a = 1;\n  const b = 2;</code></pre></div>' },
     { dialectProfile: 'plain' },
@@ -521,5 +521,14 @@ test('regression: htmlToMarkdown preserves newlines inside <pre><code> and <pre>
   assert.ok(
     fromBr.markdown.includes('```\nline1\nline2\n```'),
     `expected <br> inside <pre> to stay a newline, got:\n${fromBr.markdown}`,
+  );
+
+  const fromBlankLines = htmlToMarkdown(
+    { name: 'BlankCodeNote', htmlBody: '<div><pre><code>a\n\n\nb</code></pre></div>' },
+    { dialectProfile: 'plain' },
+  );
+  assert.ok(
+    fromBlankLines.markdown.includes('```\na\n\n\nb\n```'),
+    `expected 3 consecutive newlines inside <pre> to survive verbatim, got:\n${fromBlankLines.markdown}`,
   );
 });

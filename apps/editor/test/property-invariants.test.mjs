@@ -233,22 +233,40 @@ test('PBT: paragraph text with special Markdown symbols survives serialize -> pa
       const serialized = serializeMarkdown(manager, doc);
       const reparsed = readSource(manager, schema, serialized);
       assert.ok(reparsed.doc !== null, `reparse failed for text=${JSON.stringify(text)}, serialized=${JSON.stringify(serialized)}`);
-      // Every non-whitespace character typed by the writer must still exist in the re-parsed document (no silent loss).
-      // Bragi intentionally lets `# <text>` with heading text become an ATX heading (see protected-blocks.test.mjs),
-      // while bare `#` with no text must stay literal and never vanish.
-      const recovered = reparsed.doc.content
-        .map(n => {
-          if (n.type === 'protectedBlock') return n.attrs.raw;
-          if (n.type === 'heading' && collectText(n).trim()) return `${'#'.repeat(n.attrs?.level ?? 1)}${collectText(n)}`;
-          return collectText(n);
-        })
-        .join('');
-      const wantChars = text.replace(/\s+/g, '');
-      const gotChars = recovered.replace(/\s+/g, '');
-      assert.ok(
-        gotChars.length >= wantChars.length || recovered.includes(text.trim()),
-        `text silently lost!\ninput=${JSON.stringify(text)}\nserialized=${JSON.stringify(serialized)}\nrecovered=${JSON.stringify(recovered)}`,
+      assert.equal(
+        reparsed.doc.content.length,
+        1,
+        `paragraph split into ${reparsed.doc.content.length} blocks: input=${JSON.stringify(text)}, serialized=${JSON.stringify(serialized)}`,
       );
+      const [node] = reparsed.doc.content;
+      const headingIntent = /^ {0,3}(#{1,6})[ \t]+(.+?)[ \t]*$/.exec(text);
+      if (/^ {4}/.test(text)) {
+        // CommonMark indented code block (4+ leading spaces) is preserved verbatim as protectedBlock or codeBlock.
+        assert.ok(node.type === 'protectedBlock' || node.type === 'codeBlock', `unexpected node type ${node.type}`);
+        const got = node.type === 'protectedBlock' ? node.attrs.raw : collectText(node);
+        assert.equal(got.trim(), text.trim(), `indented text mismatch: input=${JSON.stringify(text)}, got=${JSON.stringify(got)}`);
+      } else if (headingIntent) {
+        // Bragi intentionally lets `# <text>` with heading text become an ATX heading (see protected-blocks.test.mjs),
+        // or shields it as protectedBlock when exact escape spelling differs.
+        assert.ok(node.type === 'heading' || node.type === 'protectedBlock', `unexpected node type ${node.type} for ${JSON.stringify(text)}`);
+        if (node.type === 'heading') {
+          assert.equal(node.attrs?.level, headingIntent[1].length);
+          assert.equal(collectText(node).trim(), headingIntent[2].trim(), `heading body mismatch: input=${JSON.stringify(text)}, serialized=${JSON.stringify(serialized)}`);
+        } else {
+          assert.equal(node.attrs.raw, serialized);
+        }
+      } else {
+        assert.equal(
+          node.type,
+          'paragraph',
+          `mutated block type to ${node.type}: input=${JSON.stringify(text)}, serialized=${JSON.stringify(serialized)}`,
+        );
+        assert.equal(
+          collectText(node).trim(),
+          text.trim(),
+          `paragraph text mismatch: input=${JSON.stringify(text)}, serialized=${JSON.stringify(serialized)}, got=${JSON.stringify(collectText(node))}`,
+        );
+      }
     }),
     { numRuns: 200 },
   );
@@ -587,6 +605,25 @@ test('regression: paragraph text with block-start markers (bare #, -, +, 1., ---
   }
 });
 
+test('regression: paragraph continuation lines with non-interrupting markers stay native paragraphs in readSource', () => {
+  for (const source of ['本文\n2. 続き', '本文\n+', '本文\n2) 続き', '本文\n0. 続き', '本文\n1.']) {
+    const parsed = readSource(manager, schema, source);
+    assert.equal(parsed.editable, true, JSON.stringify(source));
+    assert.equal(parsed.doc.content.length, 1, JSON.stringify(source));
+    assert.equal(parsed.doc.content[0].type, 'paragraph', `regressed from paragraph for ${JSON.stringify(source)}`);
+    assert.equal(collectText(parsed.doc.content[0]), source, `text mismatch for ${JSON.stringify(source)}`);
+    const saved = withFileStyle(serializeMarkdown(manager, parsed.doc), fileStyle(source));
+    assert.equal(saved, source, `round-trip drift for ${JSON.stringify(source)}: ${JSON.stringify(saved)}`);
+  }
+  for (const source of ['本文  \n2. 続き', '本文  \n+']) {
+    const parsed = readSource(manager, schema, source);
+    assert.equal(parsed.editable, true, JSON.stringify(source));
+    assert.equal(parsed.doc.content.length, 1, JSON.stringify(source));
+    assert.equal(parsed.doc.content[0].type, 'paragraph', `regressed from paragraph for ${JSON.stringify(source)}`);
+    assert.equal(withFileStyle(serializeMarkdown(manager, parsed.doc), fileStyle(source)), source);
+  }
+});
+
 test('regression: bare # heading round-trips byte-for-byte without injecting trailing space', () => {
   for (const source of ['#', '#\n', '#\r\n', '##\n', 'a\n\n#\n']) {
     const parsed = readSource(manager, schema, source);
@@ -607,7 +644,7 @@ test('regression: reviewSections handles CRLF headings and code fences identical
   );
 });
 
-test('regression: parseSourceEdit and validateRawFrontmatter preserve BOM-prefixed frontmatter edits', () => {
+test('regression: parseSourceEdit and validateRawFrontmatter preserve BOM-prefixed frontmatter edits and BOM on empty removal', () => {
   const origFront = '\uFEFF---\ntitle: a\n---\n\n';
   const origBody = '# Hi\n';
   const edited = '\uFEFF---\ntitle: b\n---\n\n# Hi\n';
@@ -618,4 +655,11 @@ test('regression: parseSourceEdit and validateRawFrontmatter preserve BOM-prefix
   assert.equal(res.body, origBody);
   assert.equal(res.frontChanged, true);
   assert.equal(res.bodyChanged, false);
+
+  // Emptying a BOM-prefixed frontmatter block removes the block while preserving the file's UTF-8 BOM.
+  const emptied = parseSourceEdit('\uFEFF---\n---\n\n# Hi\n', { originalFront: origFront, originalBody: origBody, hadCrlf: false });
+  assert.equal(emptied.ok, true);
+  assert.equal(emptied.front, '');
+  assert.equal(emptied.body, '\uFEFF# Hi\n');
+  assert.equal(emptied.frontChanged, true);
 });

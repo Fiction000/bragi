@@ -113,10 +113,11 @@ export function parseSourceEdit(text, { originalFront = '', originalBody = '', h
   };
 
   // A block emptied of its keys is front matter taken out (the server reads no front matter in `---\n---`).
-  // With none to take out, the two lines are rules in the text.
+  // With none to take out, the two lines are rules in the text. A leading UTF-8 BOM stays at the start of the file.
   const emptied = EMPTY_BLOCK.exec(display);
   if (emptied) {
-    const nextBodyDisplay = known ? display.slice(endOfFront(emptied[0])) : display;
+    const bom = emptied[0].startsWith('\uFEFF') ? '\uFEFF' : '';
+    const nextBodyDisplay = known ? bom + display.slice(endOfFront(emptied[0])) : display;
     const nextBody = nextBodyDisplay === origBodyDisplay ? originalBody : applyEol(nextBodyDisplay, hadCrlf);
     const frontChanged = originalFront !== '';
     const bodyChanged = nextBody !== originalBody;

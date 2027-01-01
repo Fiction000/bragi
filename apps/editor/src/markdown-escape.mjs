@@ -76,7 +76,8 @@ export function strictText(text) {
 }
 
 // Escapes CommonMark block-start markers at the beginning of paragraph lines so plain prose never silently loses
-// leading bare `#` / `-` / `+` / `1.` / `---` / `===` / `>` markers (while preserving intentional `# title` headings).
+// leading bare `#` / `-` / `+` / `1.` / `---` / `===` / `>` markers (while preserving intentional `# title` headings
+// and leaving non-interrupting continuation lines like `2. ...` or bare `+` unescaped).
 export function escapeParagraphLineStarts(text, atLineStart = true, hasLineBefore = false) {
   if (!text) return text;
   const lines = text.split('\n');
@@ -87,12 +88,19 @@ export function escapeParagraphLineStarts(text, atLineStart = true, hasLineBefor
     const continuation = i > 0 || hasLineBefore;
     let next = line
       .replace(/^([ \t]{0,3})(#{1,6}[ \t]*$)/, '$1\\$2')
-      .replace(/^([ \t]{0,3})([-+](?=[ \t]|$))/, '$1\\$2')
       .replace(/^([ \t]{0,3})(-(?:[ \t]*-){2,}[ \t]*$)/, '$1\\$2')
-      .replace(/^([ \t]{0,3})(\d{1,9})([.)](?=[ \t]|$))/, '$1$2\\$3')
       .replace(/^([ \t]{0,3})>/, '$1\\>');
-    if (continuation && next === line) {
-      next = line.replace(/^([ \t]{0,3})((?:-+|=+)[ \t]*$)/, '$1\\$2');
+    if (continuation) {
+      if (next === line) {
+        next = line
+          .replace(/^([ \t]{0,3})([-+][ \t]+\S)/, '$1\\$2')
+          .replace(/^([ \t]{0,3})(1)([.)][ \t]+\S)/, '$1$2\\$3')
+          .replace(/^([ \t]{0,3})((?:-+|=+)[ \t]*$)/, '$1\\$2');
+      }
+    } else if (next === line) {
+      next = line
+        .replace(/^([ \t]{0,3})([-+](?:$|[ \t]+\S))/, '$1\\$2')
+        .replace(/^([ \t]{0,3})(\d{1,9})([.)](?:$|[ \t]+\S))/, '$1$2\\$3');
     }
     if (next !== line) {
       lines[i] = next;

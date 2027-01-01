@@ -36,6 +36,9 @@ for (const [rule, file, text, location] of [
   ['unicode-tag-chars', 'fixtures/a.ts', 'a\u{e0061}', '1:2'],
   ['trojan-source-bidi', 'a.js', Buffer.from([0xff, 0, 0xd8, 0x9c]), '1:3'],
   ['zero-width-non-emoji', 'src/a.ts', 'x\u200b', '1:2'],
+  ['zero-width-non-emoji', 'test/evil.test.mjs', 'x\u200b', '1:2'],
+  ['zero-width-non-emoji', 'src/a.spec.ts', 'a\u200c', '1:2'],
+  ['zero-width-non-emoji', 'fixtures/a.ts', 'a\ufeff', '1:2'],
 ]) {
   test(`${rule} in ${file} reports a code point position without revealing the source`, (t) => {
     const cwd = fixtures(t, { [file]: text });
@@ -44,6 +47,29 @@ for (const [rule, file, text, location] of [
     assert.equal(result.stderr.trim(), `${file}:${location}: ${rule}`);
   });
 }
+
+test('rejects BMP selectors interleaved with ASCII letters', (t) => {
+  const file = 'src/evil.ts';
+  const result = scan(fixtures(t, { [file]: '"H\ufe06e\ufe08l\ufe06l\ufe05o"' }), file);
+  assert.equal(result.status, 1);
+  assert.deepEqual(result.stderr.trim().split('\n'), [3, 5, 7, 9].map(col =>
+    `${file}:1:${col}: invisible-vs-unanchored`));
+});
+
+test('rejects non-presentation selectors and incomplete or malformed keycaps', (t) => {
+  const lines = ['⚠\ufe00', '⚠\ufe0d', 'a\ufe0f', '漢\ufe0e', '1\ufe0f', '#\ufe0e\u20e3', 'a\ufe0f\u20e3'];
+  const result = scan(fixtures(t, { 'a.ts': lines.join('\n') }), 'a.ts');
+  assert.equal(result.status, 1);
+  assert.deepEqual(result.stderr.trim().split('\n'), lines.map((_, i) =>
+    `a.ts:${i + 1}:2: invisible-vs-unanchored`));
+});
+
+test('allows complete keycaps and pictographic presentation selectors in code', (t) => {
+  const text = '#\ufe0f\u20e3 *\ufe0f\u20e3 1\ufe0f\u20e3 ⚠\ufe0f ⚠\ufe0e';
+  const result = scan(fixtures(t, { 'a.ts': text }), 'a.ts');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+});
 
 test('a supplementary selector without a base in code violates both rules', (t) => {
   const result = scan(fixtures(t, { 'a.ts': '\u{e0100}' }), 'a.ts');
@@ -71,15 +97,13 @@ test('rejects isolated selectors and non-emoji joiners across lines', (t) => {
   ]);
 });
 
-test('allows emoji, initial BOM, source escapes, document IVS and test data', (t) => {
+test('allows emoji, initial BOM, source escapes and document IVS', (t) => {
   const files = {
     'src/a.ts': '\ufeff"\u26a0\ufe0f 👨\u200d👩\u200d👧\u200d👦 👩🏽\u200d💻 \u2764\ufe0f\u200d🔥 \\u200b"',
     'a.md': '葛\u{e0100}',
     'a.mdx': '𠮷\u{e01ef}',
     'a.txt': '漢\u{e0100}',
-    'src/a.spec.ts': 'a\u200b',
-    'tests/a.ts': 'a\u200c',
-    'fixture/a.ts': 'a\ufeff',
+    'test/a.test.mjs': '👨\u200d👩\u200d👧\u200d👦 \\u200b',
   };
   const result = scan(fixtures(t, files), ...Object.keys(files));
   assert.equal(result.status, 0, result.stderr);
@@ -93,4 +117,17 @@ test('without arguments scans only tracked files, including paths with spaces', 
   const result = scan(cwd);
   assert.equal(result.status, 1);
   assert.equal(result.stderr.trim(), 'a b.js:1:1: trojan-source-bidi');
+});
+
+test('escapes controls and bidi characters in diagnostic paths', (t) => {
+  const file = 'a\u0085\u202eb.ts';
+  const result = scan(fixtures(t, { [file]: '\u200b' }), file);
+  assert.equal(result.status, 1);
+  assert.equal(result.stderr.trim(), 'a\\u{85}\\u{202e}b.ts:1:1: zero-width-non-emoji');
+});
+
+test('fails closed when a requested file is missing', (t) => {
+  const result = scan(fixtures(t, {}), 'missing.ts');
+  assert.equal(result.status, 1);
+  assert.equal(result.stderr.trim(), 'missing.ts: ENOENT');
 });

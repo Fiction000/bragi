@@ -121,8 +121,8 @@ export function escapeParagraphLineStarts(text, atLineStart = true, hasLineBefor
               .replace(/^([ \t]{0,3})([-+][ \t]+)/, '$1\\$2')
               .replace(/^([ \t]{0,3})(1)([.)][ \t]+)/, '$1$2\\$3')
           : line
-              .replace(/^([ \t]{0,3})([-+][ \t]+\S)/, '$1\\$2')
-              .replace(/^([ \t]{0,3})(1)([.)][ \t]+\S)/, '$1$2\\$3')
+              .replace(/^([ \t]{0,3})([-+][ \t]+(?:\S|[ \t]))/, '$1\\$2')
+              .replace(/^([ \t]{0,3})(1)([.)][ \t]+(?:\S|[ \t]))/, '$1$2\\$3')
               .replace(/^([ \t]{0,3})((?:-+|=+)[ \t]*$)/, '$1\\$2');
       }
     } else if (next === line) {
@@ -131,8 +131,8 @@ export function escapeParagraphLineStarts(text, atLineStart = true, hasLineBefor
             .replace(/^([ \t]{0,3})([-+][ \t]+)/, '$1\\$2')
             .replace(/^([ \t]{0,3})(\d{1,9})([.)][ \t]+)/, '$1$2\\$3')
         : line
-            .replace(/^([ \t]{0,3})([-+](?:$|[ \t]+\S))/, '$1\\$2')
-            .replace(/^([ \t]{0,3})(\d{1,9})([.)](?:$|[ \t]+\S))/, '$1$2\\$3');
+            .replace(/^([ \t]{0,3})([-+](?:$|[ \t]+(?:\S|[ \t])))/, '$1\\$2')
+            .replace(/^([ \t]{0,3})(\d{1,9})([.)](?:$|[ \t]+(?:\S|[ \t])))/, '$1$2\\$3');
     }
     if (next !== line) {
       lines[i] = next;

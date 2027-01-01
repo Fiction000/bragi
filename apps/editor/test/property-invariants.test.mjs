@@ -629,7 +629,7 @@ test('regression: paragraph marker followed by formatted inline node stays a sin
 });
 
 test('regression: paragraph continuation lines with non-interrupting markers stay native paragraphs in readSource', () => {
-  for (const source of ['本文\n2. 続き', '本文\n+', '本文\n2) 続き', '本文\n0. 続き', '本文\n1.']) {
+  for (const source of ['本文\n2. 続き', '本文\n+', '本文\n2) 続き', '本文\n0. 続き', '本文\n1.', '本文\n2.  ', '- ', '+ ', '1. ', '1) ', '2. ', '* ']) {
     const parsed = readSource(manager, schema, source);
     assert.equal(parsed.editable, true, JSON.stringify(source));
     assert.equal(parsed.doc.content.length, 1, JSON.stringify(source));
@@ -644,6 +644,18 @@ test('regression: paragraph continuation lines with non-interrupting markers sta
     assert.equal(parsed.doc.content.length, 1, JSON.stringify(source));
     assert.equal(parsed.doc.content[0].type, 'paragraph', `regressed from paragraph for ${JSON.stringify(source)}`);
     assert.equal(withFileStyle(serializeMarkdown(manager, parsed.doc), fileStyle(source)), source);
+  }
+});
+
+test('regression: list markers followed by 2+ spaces stay paragraphs instead of becoming lists or protectedBlocks', () => {
+  for (const text of ['-  ', '-   ', '+  ', '+   ', '1.  ', '1)  ', '2.  ', '*  ', '本文\n+  ', '本文\n1.  ', '本文\n*  ']) {
+    const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] };
+    const serialized = serializeMarkdown(manager, doc);
+    const reparsed = readSource(manager, schema, serialized);
+    assert.ok(reparsed.doc !== null, `reparse failed for ${JSON.stringify(text)}`);
+    assert.equal(reparsed.doc.content.length, 1, `block split on ${JSON.stringify(text)} -> ${JSON.stringify(serialized)}`);
+    assert.equal(reparsed.doc.content[0].type, 'paragraph', `mutated block type to ${reparsed.doc.content[0].type} on ${JSON.stringify(text)} -> ${JSON.stringify(serialized)}`);
+    assert.equal(collectText(reparsed.doc.content[0]).trim(), text.trim(), `text mismatch on ${JSON.stringify(text)} -> ${JSON.stringify(serialized)}`);
   }
 });
 

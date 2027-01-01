@@ -239,7 +239,7 @@ test('PBT: paragraph text with special Markdown symbols survives serialize -> pa
         `paragraph split into ${reparsed.doc.content.length} blocks: input=${JSON.stringify(text)}, serialized=${JSON.stringify(serialized)}`,
       );
       const [node] = reparsed.doc.content;
-      const headingIntent = /^ {0,3}(#{1,6})[ \t]+(.+?)[ \t]*$/.exec(text);
+      const headingIntent = /^ {0,3}(#{1,6})[ \t]+(\S[\s\S]*?)[ \t]*$/.exec(text);
       if (/^ {4}/.test(text)) {
         // CommonMark indented code block (4+ leading spaces) is preserved verbatim as protectedBlock or codeBlock.
         assert.ok(node.type === 'protectedBlock' || node.type === 'codeBlock', `unexpected node type ${node.type}`);
@@ -594,7 +594,7 @@ test('PBT: editor reviewSections matches store splitSections across LF and CRLF 
 // ---- Deterministic regression tests for counterexamples found by property tests -------------------------------------
 
 test('regression: paragraph text with block-start markers (bare #, -, +, 1., ---) round-trips without silent loss', () => {
-  for (const text of ['#', '# ', '##', '-', '- a', '+', '+ a', '1.', '1. a', '1) a', '---', 'a\n---', 'a\n===', ' > q', 'a\n> q']) {
+  for (const text of ['#', '# ', '#  ', '##', '##  ', '-', '- a', '+', '+ a', '1.', '1. a', '1) a', '---', 'a\n---', 'a\n===', ' > q', 'a\n> q']) {
     const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] };
     const serialized = serializeMarkdown(manager, doc);
     const reparsed = readSource(manager, schema, serialized);
@@ -602,6 +602,29 @@ test('regression: paragraph text with block-start markers (bare #, -, +, 1., ---
     assert.equal(reparsed.doc.content.length, 1, `block split on ${JSON.stringify(text)} -> ${JSON.stringify(serialized)}`);
     assert.equal(reparsed.doc.content[0].type, 'paragraph', `mutated block type on ${JSON.stringify(text)} -> ${JSON.stringify(serialized)}`);
     assert.equal(collectText(reparsed.doc), text, `text lost on ${JSON.stringify(text)} -> ${JSON.stringify(serialized)}`);
+  }
+});
+
+test('regression: paragraph marker followed by formatted inline node stays a single paragraph', () => {
+  const bold = value => ({ type: 'text', text: value, marks: [{ type: 'bold' }] });
+  const cases = [
+    [{ type: 'text', text: '本文\n+ ' }, bold('例')],
+    [{ type: 'text', text: '本文\n- ' }, bold('例')],
+    [{ type: 'text', text: '本文\n1. ' }, bold('例')],
+    [{ type: 'text', text: '+ ' }, bold('例')],
+    [{ type: 'text', text: '- ' }, bold('例')],
+    [{ type: 'text', text: '1. ' }, bold('例')],
+    [{ type: 'text', text: '2. ' }, bold('例')],
+    [{ type: 'text', text: '本文\n2. ' }, bold('例')],
+  ];
+  for (const content of cases) {
+    const doc = { type: 'doc', content: [{ type: 'paragraph', content }] };
+    const serialized = serializeMarkdown(manager, doc);
+    const reparsed = readSource(manager, schema, serialized);
+    assert.ok(reparsed.doc !== null, `reparse failed for ${JSON.stringify(serialized)}`);
+    assert.equal(reparsed.doc.content.length, 1, `paragraph split into ${reparsed.doc.content.length} blocks: ${JSON.stringify(serialized)}`);
+    assert.equal(reparsed.doc.content[0].type, 'paragraph', `mutated block type to ${reparsed.doc.content[0].type}: ${JSON.stringify(serialized)}`);
+    assert.equal(collectText(reparsed.doc.content[0]), content.map(n => n.text).join(''), `text mismatch: ${JSON.stringify(serialized)}`);
   }
 });
 

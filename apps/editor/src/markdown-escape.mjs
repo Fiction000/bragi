@@ -5,6 +5,7 @@ import { boldBoundaries } from './bold-boundary.mjs';
 // read back the same, its text nodes are marked `strict` and every markdown character gets its backslash.
 
 export const STRICT = 'strict';
+export const IN_CELL = 'inCell';
 
 const PUNCTUATION = /[\p{P}\p{S}]/u;
 const SPACE = /^\s?$/u;
@@ -72,6 +73,33 @@ function wikilinkBrackets(chars, after) {
 
 export function strictText(text) {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/([\\`*_[\]~])/g, '\\$1');
+}
+
+// Escapes CommonMark block-start markers at the beginning of paragraph lines so plain prose never silently loses
+// leading bare `#` / `-` / `+` / `1.` / `---` / `===` / `>` markers (while preserving intentional `# title` headings).
+export function escapeParagraphLineStarts(text, atLineStart = true, hasLineBefore = false) {
+  if (!text) return text;
+  const lines = text.split('\n');
+  let changed = false;
+  for (let i = 0; i < lines.length; i++) {
+    if (i === 0 && !atLineStart) continue;
+    const line = lines[i];
+    const continuation = i > 0 || hasLineBefore;
+    let next = line
+      .replace(/^([ \t]{0,3})(#{1,6}[ \t]*$)/, '$1\\$2')
+      .replace(/^([ \t]{0,3})([-+](?=[ \t]|$))/, '$1\\$2')
+      .replace(/^([ \t]{0,3})(-(?:[ \t]*-){2,}[ \t]*$)/, '$1\\$2')
+      .replace(/^([ \t]{0,3})(\d{1,9})([.)](?=[ \t]|$))/, '$1$2\\$3')
+      .replace(/^([ \t]{0,3})>/, '$1\\>');
+    if (continuation && next === line) {
+      next = line.replace(/^([ \t]{0,3})((?:-+|=+)[ \t]*$)/, '$1\\$2');
+    }
+    if (next !== line) {
+      lines[i] = next;
+      changed = true;
+    }
+  }
+  return changed ? lines.join('\n') : text;
 }
 
 // Every character with the formatting it carries: what writing a block and reading it back must preserve.

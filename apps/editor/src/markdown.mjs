@@ -7,7 +7,7 @@ import { validateLinkUrl } from './link-url.mjs';
 import { fenced, replacedStarterKit, settleStyles, styledExtensions, styledLink, styledTaskItem, styledTaskList } from './markdown-style.mjs';
 import { tableExtensions } from './markdown-table.mjs';
 import { FootnoteRef, ProtectedBlock } from './protected-block.mjs';
-import { lenientText, neighbours, STRICT, strictText } from './markdown-escape.mjs';
+import { escapeParagraphLineStarts, IN_CELL, lenientText, lineTailHasNonSpace, neighbours, STRICT, strictText } from './markdown-escape.mjs';
 
 // The text between a top-level block and the one before it, as the file wrote it ("\n" for none, "\n\n\n" for two
 // blank lines). Null is a blank line. A block split off by Enter is the editor's own, so it starts with a blank line.
@@ -83,11 +83,19 @@ export function sourceBlocks(manager, schema, source) {
 function encodeText(text, node, parentNode) {
   if ((node.marks ?? []).some(mark => (typeof mark === 'string' ? mark : mark.type) === 'code') || parentNode?.type === 'codeBlock') return text;
   if ((node.marks ?? []).some(mark => mark.type === 'link' && mark.attrs?.autolink)) return text;
-  if (node[STRICT] || !Array.isArray(parentNode?.content)) return strictText(text);
-  const index = parentNode.content.indexOf(node);
-  if (index < 0) return strictText(text);
+  const isPlainParagraphText = parentNode?.type === 'paragraph' && !parentNode[IN_CELL] && !node.marks?.length;
+  const index = Array.isArray(parentNode?.content) ? parentNode.content.indexOf(node) : -1;
+  const wrapLineStarts = (encoded, before) =>
+    isPlainParagraphText && index >= 0
+      ? escapeParagraphLineStarts(encoded, before === '' || before === '\n', index > 0 || before === '\n', lineTailHasNonSpace(parentNode.content, index))
+      : encoded;
+  if (node[STRICT] || index < 0) {
+    const before = index >= 0 ? neighbours(parentNode.content, index)[0] : '';
+    return wrapLineStarts(strictText(text), before);
+  }
   const [before, after] = neighbours(parentNode.content, index);
-  return lenientText(text, before, after, parentNode?.type === 'paragraph' && !parentNode.attrs?.escapedStars && !node.marks?.length);
+  const encoded = lenientText(text, before, after, parentNode?.type === 'paragraph' && !parentNode.attrs?.escapedStars && !node.marks?.length);
+  return wrapLineStarts(encoded, before);
 }
 
 const kept = (raw) => ({ type: 'protected', raw, text: raw });

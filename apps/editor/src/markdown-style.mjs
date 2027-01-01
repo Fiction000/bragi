@@ -9,7 +9,7 @@ import { Paragraph } from '@tiptap/extension-paragraph';
 import { Heading } from '@tiptap/extension-heading';
 import CodeBlock from '@tiptap/extension-code-block';
 import { Link } from '@tiptap/extension-link';
-import { settleEscapes } from './markdown-escape.mjs';
+import { IN_CELL, settleEscapes } from './markdown-escape.mjs';
 
 // CommonMark has several spellings for the same thing. Each node and mark keeps the one its file used,
 // so saving an article does not respell it. A null attribute means "written in the editor" and takes the default.
@@ -168,15 +168,20 @@ const imageParagraph = Paragraph.extend({
   },
 });
 
-// A heading underlined with === or --- keeps its underline.
+// A heading underlined with === or --- keeps its underline; a bare empty ATX heading (`#`) keeps no trailing space.
 const styledHeading = Heading.extend({
   addAttributes() {
-    return { ...this.parent?.(), ...kept('underline', 'data-underline') };
+    return { ...this.parent?.(), ...kept('underline', 'data-underline'), ...kept('bare', 'data-bare') };
   },
   parseMarkdown: (token, helpers) => {
     const heading = Heading.config.parseMarkdown.call({ options: { levels: [1, 2, 3, 4, 5, 6] } }, token, helpers);
-    const underline = !/^ {0,3}#/.test(token.raw ?? '') && /^ {0,3}(=+|-+)[ \t]*$/.exec((token.raw ?? '').replace(/\n+$/, '').split('\n').at(-1))?.[0];
-    return underline && heading.type === 'heading' ? { ...heading, attrs: { ...heading.attrs, underline } } : heading;
+    const trimmedRaw = (token.raw ?? '').replace(/\r?\n+$/, '');
+    const underline = !/^ {0,3}#/.test(trimmedRaw) && /^ {0,3}(=+|-+)[ \t]*$/.exec(trimmedRaw.split('\n').at(-1))?.[0];
+    const bare = !token.text && /^ {0,3}#{1,6}$/.test(trimmedRaw);
+    if (heading.type !== 'heading') return heading;
+    if (underline) return { ...heading, attrs: { ...heading.attrs, underline } };
+    if (bare) return { ...heading, attrs: { ...heading.attrs, bare: 'true' } };
+    return heading;
   },
   renderMarkdown: (node, helpers) => {
     const text = node.content ? helpers.renderChildren(node.content) : '';
@@ -184,7 +189,8 @@ const styledHeading = Heading.extend({
     const level = Number(node.attrs?.level ?? 1);
     const marker = underline?.trimStart();
     if (marker && text.trim() && !text.includes('\n') && ((level === 1 && marker.startsWith('=')) || (level === 2 && marker.startsWith('-')))) return `${text}\n${underline}`;
-    return text ? Heading.config.renderMarkdown(node, helpers) : `${'#'.repeat(level)} `;
+    if (!text) return node.attrs?.bare ? '#'.repeat(level) : `${'#'.repeat(level)} `;
+    return Heading.config.renderMarkdown(node, helpers);
   },
 });
 
@@ -386,5 +392,6 @@ export function settleStyles(node, reread, { marker = null, inCell = false, wrap
   if (!node.content) return node;
   if (node.type === 'paragraph' || node.type === 'heading') node = { ...node, content: trimBreaks(node.content) };
   const content = node.content.map((child, index) => settleStyles(child, reread, { marker, inCell, wrap: child.type !== 'text' || canWrap(node.content, index) }));
-  return { ...node, content: content.some(child => child.type === 'text') ? settleEscapes(readableEmphasis(content, reread), reread) : content };
+  const settled = { ...node, content: content.some(child => child.type === 'text') ? settleEscapes(readableEmphasis(content, reread), reread) : content };
+  return inCell && settled.type === 'paragraph' ? { ...settled, [IN_CELL]: true } : settled;
 }

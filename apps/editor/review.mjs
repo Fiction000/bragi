@@ -26,33 +26,35 @@ export function reviewSections(markdown) {
   let fence = null;
   const flush = () => {
     if (!current) return;
-    const content = current.lines.join('\n').replace(/\n+$/, '');
+    const content = current.lines.join('\n').replace(/[\r\n]+$/, '');
     sections.push({ index: current.index, heading: current.heading, section_id: sectionId(current.index, current.heading), content, start: current.start, end: current.start + content.length, section_sha: sha(content) });
   };
-  for (const line of lines) {
+  for (const raw of lines) {
+    // Rules see the line without its CR; content and offsets keep it (matching @wle/store splitSections).
+    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
     const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
     if (fence) {
       const closing = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
       if (closing && closing[1][0] === fence.character && closing[1].length >= fence.length) fence = null;
-      if (current) current.lines.push(line);
-      else if (line.trim()) current = { index: 0, heading: '本文', lines: [line], start: offset };
-      offset += line.length + 1;
+      if (current) current.lines.push(raw);
+      else if (line.trim()) current = { index: 0, heading: '本文', lines: [raw], start: offset };
+      offset += raw.length + 1;
       continue;
     }
     if (marker && !(marker[1][0] === '`' && marker[2].includes('`'))) {
       fence = { character: marker[1][0], length: marker[1].length };
-      if (current) current.lines.push(line);
-      else if (line.trim()) current = { index: 0, heading: '本文', lines: [line], start: offset };
-      offset += line.length + 1;
+      if (current) current.lines.push(raw);
+      else if (line.trim()) current = { index: 0, heading: '本文', lines: [raw], start: offset };
+      offset += raw.length + 1;
       continue;
     }
     const heading = line.match(/^ {0,3}(#{1,6})(?:[ \t]+|$)(.*?)[ \t]*#*[ \t]*$/);
     if (heading) {
       flush();
-      current = { index: sections.length, heading: line.trim() || '本文', lines: [line], start: offset };
-    } else if (current) current.lines.push(line);
-    else if (line.trim()) current = { index: 0, heading: '本文', lines: [line], start: offset };
-    offset += line.length + 1;
+      current = { index: sections.length, heading: line.trim() || '本文', lines: [raw], start: offset };
+    } else if (current) current.lines.push(raw);
+    else if (line.trim()) current = { index: 0, heading: '本文', lines: [raw], start: offset };
+    offset += raw.length + 1;
   }
   flush();
   if (!sections.length) {

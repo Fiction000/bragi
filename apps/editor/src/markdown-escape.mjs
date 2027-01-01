@@ -5,6 +5,7 @@ import { boldBoundaries } from './bold-boundary.mjs';
 // read back the same, its text nodes are marked `strict` and every markdown character gets its backslash.
 
 export const STRICT = 'strict';
+export const IN_CELL = 'inCell';
 
 const PUNCTUATION = /[\p{P}\p{S}]/u;
 const SPACE = /^\s?$/u;
@@ -72,6 +73,73 @@ function wikilinkBrackets(chars, after) {
 
 export function strictText(text) {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/([\\`*_[\]~])/g, '\\$1');
+}
+
+// Whether anything on the same line after `content[index]` produces non-whitespace Markdown
+// (e.g. a formatted text node like `**bold**`, an inline image, or a footnote reference).
+export function lineTailHasNonSpace(content, index) {
+  if (!Array.isArray(content)) return false;
+  for (let j = index + 1; j < content.length; j++) {
+    const sibling = content[j];
+    if (sibling.type === 'hardBreak') return false;
+    if (sibling.type === 'text') {
+      if (sibling.marks?.length && sibling.text.length > 0) return true;
+      const nl = sibling.text.indexOf('\n');
+      const segment = nl < 0 ? sibling.text : sibling.text.slice(0, nl);
+      if (/\S/.test(segment)) return true;
+      if (nl >= 0) return false;
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+// Escapes CommonMark block-start markers at the beginning of paragraph lines so plain prose never silently loses
+// leading bare `#` / `-` / `+` / `1.` / `---` / `===` / `>` markers (while preserving intentional `# title` headings,
+// leaving non-interrupting continuation lines like `2. ...` or bare `+` unescaped, and accounting for trailing
+// formatted/inline siblings on the same line via `tailNonSpace`).
+export function escapeParagraphLineStarts(text, atLineStart = true, hasLineBefore = false, tailNonSpace = false) {
+  if (!text) return text;
+  const lines = text.split('\n');
+  let changed = false;
+  for (let i = 0; i < lines.length; i++) {
+    if (i === 0 && !atLineStart) continue;
+    const line = lines[i];
+    const continuation = i > 0 || hasLineBefore;
+    const hasTail = i === lines.length - 1 && tailNonSpace;
+    let next = line.replace(/^([ \t]{0,3})>/, '$1\\>');
+    if (!hasTail && next === line) {
+      next = line
+        .replace(/^([ \t]{0,3})(#{1,6}[ \t]*$)/, '$1\\$2')
+        .replace(/^([ \t]{0,3})(-(?:[ \t]*-){2,}[ \t]*$)/, '$1\\$2');
+    }
+    if (continuation) {
+      if (next === line) {
+        next = hasTail
+          ? line
+              .replace(/^([ \t]{0,3})([-+][ \t]+)/, '$1\\$2')
+              .replace(/^([ \t]{0,3})(1)([.)][ \t]+)/, '$1$2\\$3')
+          : line
+              .replace(/^([ \t]{0,3})([-+][ \t]+(?:\S|[ \t]))/, '$1\\$2')
+              .replace(/^([ \t]{0,3})(1)([.)][ \t]+(?:\S|[ \t]))/, '$1$2\\$3')
+              .replace(/^([ \t]{0,3})((?:-+|=+)[ \t]*$)/, '$1\\$2');
+      }
+    } else if (next === line) {
+      next = hasTail
+        ? line
+            .replace(/^([ \t]{0,3})([-+][ \t]+)/, '$1\\$2')
+            .replace(/^([ \t]{0,3})(\d{1,9})([.)][ \t]+)/, '$1$2\\$3')
+        : line
+            .replace(/^([ \t]{0,3})([-+](?:$|[ \t]+(?:\S|[ \t])))/, '$1\\$2')
+            .replace(/^([ \t]{0,3})(\d{1,9})([.)](?:$|[ \t]+(?:\S|[ \t])))/, '$1$2\\$3');
+    }
+    if (next !== line) {
+      lines[i] = next;
+      changed = true;
+    }
+  }
+  return changed ? lines.join('\n') : text;
 }
 
 // Every character with the formatting it carries: what writing a block and reading it back must preserve.

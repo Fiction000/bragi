@@ -3,11 +3,11 @@
 // (including CRLF and pre-existing YAML quirks) and rejects broken YAML or unclosed fences before anything is saved.
 import { isMap, parseDocument } from 'yaml';
 
-const FRONT = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n)+/;
-const FRONT_EOF = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*$/;
+const FRONT = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n)+/;
+const FRONT_EOF = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*$/;
 // A block with nothing in it, matched on normalized (LF) text.
-const EMPTY_BLOCK = /^---\n---[ \t]*(?:\n|$)/;
-const CLOSED_BLOCK = /^---\n[\s\S]*?\n---[ \t]*\n/;
+const EMPTY_BLOCK = /^\uFEFF?---\n---[ \t]*(?:\n|$)/;
+const CLOSED_BLOCK = /^\uFEFF?---\n[\s\S]*?\n---[ \t]*\n/;
 const leadingNewlines = text => /^\n*/.exec(text)[0].length;
 
 export const normalizeForTextarea = text => String(text ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
@@ -33,7 +33,7 @@ export function validateRawFrontmatter(front) {
   if (typeof front !== 'string') return { ok: false, code: 'invalid_yaml', line: 1 };
   const m = FRONT.exec(front);
   if (!m || m[0] !== front) return { ok: false, code: 'unclosed_frontmatter', line: 1 };
-  const eol = front.startsWith('---\r\n') ? '\r\n' : '\n';
+  const eol = /^\uFEFF?---\r\n/.test(front) ? '\r\n' : '\n';
   const inner = m[1];
   const doc = parseDocument(inner + eol, { uniqueKeys: true, prettyErrors: false });
   if (doc.errors.length > 0) {
@@ -113,10 +113,11 @@ export function parseSourceEdit(text, { originalFront = '', originalBody = '', h
   };
 
   // A block emptied of its keys is front matter taken out (the server reads no front matter in `---\n---`).
-  // With none to take out, the two lines are rules in the text.
+  // With none to take out, the two lines are rules in the text. A leading UTF-8 BOM stays at the start of the file.
   const emptied = EMPTY_BLOCK.exec(display);
   if (emptied) {
-    const nextBodyDisplay = known ? display.slice(endOfFront(emptied[0])) : display;
+    const bom = emptied[0].startsWith('\uFEFF') ? '\uFEFF' : '';
+    const nextBodyDisplay = known ? bom + display.slice(endOfFront(emptied[0])) : display;
     const nextBody = nextBodyDisplay === origBodyDisplay ? originalBody : applyEol(nextBodyDisplay, hadCrlf);
     const frontChanged = originalFront !== '';
     const bodyChanged = nextBody !== originalBody;
@@ -155,8 +156,8 @@ export function parseSourceEdit(text, { originalFront = '', originalBody = '', h
   }
 
   // Unclosed front matter: starts with `---` followed immediately by non-blank content (not a horizontal rule `---\n\n`).
-  if (/^---[ \t]*\n(?![ \t]*(?:\n|$))/.test(display)) {
-    if (originalFront !== '' || /^---[ \t]*\n[ \t]*[A-Za-z0-9_-]+[ \t]*:/.test(display)) {
+  if (/^\uFEFF?---[ \t]*\n(?![ \t]*(?:\n|$))/.test(display)) {
+    if (originalFront !== '' || /^\uFEFF?---[ \t]*\n[ \t]*[A-Za-z0-9_-]+[ \t]*:/.test(display)) {
       return { ok: false, error: { ok: false, code: 'unclosed_frontmatter', line: 1 } };
     }
   }

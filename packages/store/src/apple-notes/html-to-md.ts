@@ -215,6 +215,7 @@ function inline(nodes: Node[], ctx: Ctx): string {
 }
 
 const textOf = (node: Node): string => typeof node === 'string' ? cleanText(node).replace(/\s+/g, ' ') : node.tag === 'br' ? ' ' : node.children.map(textOf).join('');
+const preTextOf = (node: Node): string => typeof node === 'string' ? cleanText(node).replace(/\r\n?/g, '\n') : node.tag === 'br' ? '\n' : node.children.map(preTextOf).join('');
 
 const BLOCK = new Set(['div', 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'table', 'tr', 'td', 'th', 'thead', 'tbody', 'tfoot', 'pre', 'blockquote', 'hr', 'body', 'html', 'section', 'article']);
 
@@ -317,7 +318,7 @@ function blocks(nodes: Node[], ctx: Ctx): string[] {
     else if (tag === 'table') out.push(...tableBlock(node, ctx));
     else if (tag === 'hr') out.push('---');
     else if (tag === 'pre') {
-      const text = node.children.map(c => (typeof c === 'string' ? cleanText(c) : textOf(c))).join('').replace(/^\n|\n$/g, '');
+      const text = node.children.map(preTextOf).join('').replace(/^\n|\n$/g, '');
       const fence = '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map(f => f[0].length + 1)));
       if (text) out.push(`${fence}\n${text}\n${fence}`);
     } else if (tag === 'blockquote') {
@@ -371,9 +372,11 @@ export function htmlToMarkdown(input: HtmlToMarkdownInput, options: HtmlToMarkdo
   }
 
   const render = (dir: string) => {
-    const text = [`---\ntitle: ${yamlString(name)}\n---`, `# ${escapeText(name)}`, ...body].join('\n\n')
+    // Collapse excess blank lines outside fenced code blocks while keeping vertical whitespace inside <pre> verbatim.
+    const normalizedBody = body.map(b => (/^`{3,}\n/.test(b) ? b : b.replace(/\n{3,}/g, '\n\n')));
+    const text = [`---\ntitle: ${yamlString(name)}\n---`, `# ${escapeText(name)}`, ...normalizedBody].join('\n\n')
       .replace(new RegExp(`${IMG_OPEN}([^${IMG_CLOSE}]*)${IMG_CLOSE}`, 'g'), (_, file: string) => `${dir}/${file}`);
-    return `${text.replace(/\n{3,}/g, '\n\n').trimEnd()}\n`;
+    return `${text.trimEnd()}\n`;
   };
   const dir = (options.attachmentDir ?? 'attachments').replace(/\/+$/, '');
   const markdown = render(dir);

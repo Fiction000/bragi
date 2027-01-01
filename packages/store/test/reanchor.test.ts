@@ -50,7 +50,7 @@ test('reanchor: a unique quote under BOM, frontmatter, Japanese and emoji gets e
   const decoded = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes);
   assert.equal(decoded.slice(r.utf16_start, r.utf16_end), quote);
   assert.equal(r.utf16_start, decoded.indexOf(quote));
-  assert.equal(decoded[0], '﻿');
+  assert.equal(decoded[0], '\ufeff');
   assert.equal(Buffer.from(bytes.subarray(r.utf8_start, r.utf8_end)).toString('utf8'), quote);
   assert.equal(r.utf8_end - r.utf8_start, Buffer.byteLength(quote));
   assert.equal(r.utf8_start, 3 + Buffer.byteLength(front + '# 章\n\n絵文字😀の前置き。'));

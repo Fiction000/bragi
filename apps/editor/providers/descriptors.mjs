@@ -32,7 +32,7 @@ export const DESCRIPTORS = Object.freeze([
     key: { keychainService: 'bragi', keychainAccount: 'anthropic-api-key', envVar: 'BRAGI_ANTHROPIC_API_KEY', prefixes: ['sk-ant-'] },
     baseUrl: 'https://api.anthropic.com',
     defaultModel: 'claude-opus-5-5',
-    capabilities: { text: true, structuredJson: 'prompt', vision: true, streaming: false, abort: true, toolIsolation: 'none', authType: 'apiKey' },
+    capabilities: { text: true, structuredJson: 'prompt', vision: true, streaming: true, abort: true, toolIsolation: 'none', authType: 'apiKey' },
   },
   {
     id: 'hermes-runs',

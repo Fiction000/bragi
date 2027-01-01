@@ -16,6 +16,7 @@ import { handleEditsApi, hasActiveEdits } from './edits.mjs';
 import { handleAskApi, hasActiveAsks } from './ask.mjs';
 import { atomicWrite, atomicWriteOnce } from './atomic.mjs';
 import { judgmentBrief } from './brief.mjs';
+import { invalidatePreparedContext } from './context-cache.mjs';
 import { createActivityLog } from './activity.mjs';
 import { checkOrigin, createDraft, duplicateDraft, isLatestVersion, originPath, placeDrafts, plainDrafts, renameDraft, reopen, serialized, signedSync, slugFor, syncWorkspace, titleFor, workspaceSignature, writeBack } from './plain.mjs';
 import { createStoreBridge, resolveStoreDir } from './store-bridge.mjs';
@@ -228,6 +229,7 @@ async function saveNow(runDir, target, state, baseRevision, suggestions, frontUp
   }
   const files = await draftFiles(runDir, target.id, { create: true });
   await writeState(files, state, nextFront, nextSuggestions);
+  invalidatePreparedContext(runDir, target.id);
   if (typeof onSaved === 'function') {
     await onSaved({
       files,
@@ -794,8 +796,9 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
     return response(res, 200, { decisions: brief.items ?? [], ...(reviewOptions.examples() && { examples: brief.examples ?? [], draft: reviewOptions.slug }) });
   }
   if (match[2] === 'judgments') {
-    const exercise = !reviewOptions.judgments && reviewOptions.exercise && lessonAgent((await readSource(target)).body, '');
-    const jo = exercise ? { ...reviewOptions.exercise, agent: exercise } : reviewOptions.judgments;
+    const resolvedJudgments = reviewOptions.judgments();
+    const exercise = !resolvedJudgments && reviewOptions.exercise && lessonAgent((await readSource(target)).body, '');
+    const jo = exercise ? { ...reviewOptions.exercise, agent: exercise } : resolvedJudgments;
     if (!jo) return req.method === 'GET' ? response(res, 200, { status: 'off' }) : response(res, 404, { error: 'Judgments are off' });
     if (req.method !== 'GET' && req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });
     if (req.method === 'POST') await readBody(req);
@@ -879,7 +882,7 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
         if (reviewOptions.github) Object.assign(writeBackResult.git, await pushState(reviewOptions.plainRoot, { env: reviewOptions.gitEnv }));
       }
       const exercise = reviewOptions.exercise && lessonAgent(sourceMarkdown, draft.state.markdown);
-      const jo = exercise ? { ...reviewOptions.exercise, agent: exercise } : reviewOptions.judgments;
+      const jo = exercise ? { ...reviewOptions.exercise, agent: exercise } : reviewOptions.judgments();
       // The finish is already saved; distilling is extra and must never turn it into an error.
       if (jo) await startDistill({ ...jo, runDir, target, draft: reviewOptions.slug, sourceMarkdown, finalMarkdown: draft.state.markdown, notes: draft.state.notes }).catch(error => console.error('judgments: could not start', error));
       // With the sidecar store the finish is a doc.finalized row of the outbox v2 (BRAGI_WEBHOOK_URL is its legacy_v1
@@ -1224,7 +1227,8 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     briefFor: target => judgmentBrief(ledgerDir, { draft: slugOf(runDir), medium: target.medium ?? null, mediumAliases }).catch(() => ({ count: 0, text: '' })),
     examples: () => Boolean(dashboard && ledgerDir),
     frontmatterSchema: () => frontmatterSchema(runDir),
-    judgments: judgmentsOptions(),
+    // Lazy so read-only lookahead prefetch routes never resolve the distiller or touch Keychain/secrets.
+    judgments: () => judgmentsOptions(),
     exercise: setup && plainRoot && ledgerDir ? judgmentContext() : null,
     proposalOptions: draftsRoot && ledgerDir ? { draftsRoot, ledgerDir, proposalsDir: proposalsDir ?? undefined, taskNotesDir: notesDir, draftsIndex, prRepos, github: gh } : null,
   });
@@ -1252,8 +1256,8 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   const tracksRunWork = (method, apiPath) =>
     method !== 'GET' ||
     (apiPath.startsWith('/api/reviews/') && apiPath !== '/api/reviews/enabled' && apiPath !== '/api/reviews/sections') ||
-    (apiPath.startsWith('/api/edits/') && apiPath !== '/api/edits/enabled') ||
-    (apiPath.startsWith('/api/asks/') && apiPath !== '/api/asks/enabled');
+    (apiPath.startsWith('/api/edits/') && apiPath !== '/api/edits/enabled' && apiPath !== '/api/edits/prefetch') ||
+    (apiPath.startsWith('/api/asks/') && apiPath !== '/api/asks/enabled' && apiPath !== '/api/asks/prefetch');
   const runTracked = async (dir, method, apiPath, res, fn) => {
     if (!tracksRunWork(method, apiPath)) return fn();
     if (isRenaming(dir)) return response(res, 409, { error: 'Draft is being renamed', code: 'busy' });
@@ -1324,6 +1328,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     ledgerDir = path.resolve(done.root, done.settings.ledger);
     proposalsDir = path.join(done.root, done.settings.proposals);
     keyed.clear();
+    invalidatePreparedContext();
     missingFolder = null;
     // Opens only once the old SyncEngine and Store are shut (settled()): going back to the same place reuses its files.
     await runIndexForCurrent();

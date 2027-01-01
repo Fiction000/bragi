@@ -29,7 +29,7 @@ const ADAPTERS = {
   },
   'anthropic-messages': {
     key: c => [c.baseUrl, c.model, c.apiKey],
-    runs: c => oneShotProvider('anthropic', anthropicComplete({ apiKey: c.apiKey, model: c.model, baseUrl: c.baseUrl }), { vision: true }),
+    runs: c => oneShotProvider('anthropic', anthropicComplete({ apiKey: c.apiKey, model: c.model, baseUrl: c.baseUrl }), { vision: true, streaming: true }),
     provider: c => anthropicProvider({ apiKey: c.apiKey, model: c.model, baseUrl: c.baseUrl }),
   },
   'hermes-runs': {
